@@ -11,6 +11,7 @@ Worker with `OffscreenCanvas`.
 | ---------------------- | ---------------------------------------------------------------------------------------- |
 | `piano-visualizer.js`  | Library. Import `PianoVisualizer` and `extractNotesFromMidy`.                            |
 | `visualizer-worker.js` | Worker adapter. Thin message handler that drives `PianoVisualizer` from the main thread. |
+| `visualizer-ui.js`     | The visualizer for apps: canvases, worker and the display settings panel (see below).    |
 | `index.js`             | Application entry point. Wires Midy + MIDIPlayer to the worker.                          |
 
 ---
@@ -280,6 +281,109 @@ visualizer.onEnded = () => console.log("playback complete");
 
 ---
 
+#### `setUserKey(noteNumber, color)` / `clearUserKeys()`
+
+Light a key in a color (`color = null` releases it) — for the player's own input
+(key clicks, a MIDI keyboard), independent of the notes being played. `color` is
+`#rrggbb`. The color wins over the note color. The keyboard is redrawn
+immediately, also while no frames are being ticked. `clearUserKeys()` releases
+all.
+
+### `calcKeyLayout(width, height, options)` / `hitTestKey(layout, options, x, y)`
+
+Pure functions with the same geometry the keyboard is drawn with, for finding
+the key under a pointer on the main thread (the keyboard itself may live in a
+worker). `width` / `height` are canvas pixels; `options` needs `noteDirection`,
+`keyboardOptions.keyAspectRatio` and `effects.pianoPosition`, the rest comes
+from the defaults. `hitTestKey` returns the MIDI note number (21–108) at
+`(x, y)` in canvas pixels, or `-1`. Black keys are tested before white keys.
+
+```js
+const options = {
+  noteDirection: "down",
+  keyboardOptions: { keyAspectRatio: 4 },
+  effects: { pianoPosition: 0 },
+};
+const layout = calcKeyLayout(
+  canvas.clientWidth * dpr,
+  canvas.clientHeight * dpr,
+  options,
+);
+const note = hitTestKey(
+  layout,
+  options,
+  event.offsetX * dpr,
+  event.offsetY * dpr,
+);
+```
+
+## `visualizer-ui.js` — the visualizer for apps
+
+`visualizer-ui.js` is everything visual that an app needs in one module: the
+four canvases (and a background image / video layer), the worker that draws
+them, and the **display settings panel** (Global, Layout, Colors, Piano, Line,
+Note, Fog, Effects). piano-visualizer's own app uses it, and so can other apps
+(for example [pianoroll-trainer](https://github.com/marmooo/pianoroll-trainer))
+— a new option or section added here shows up in all of them at once.
+
+```html
+<div id="canvasContainer" style="position:relative; height:70vh">
+  <nav id="controls"
+    class="position-absolute p-3 rounded-3 shadow bg-body-tertiary">
+    <details>
+      <summary>Configuration</summary>
+      <div id="visualizerSettings"></div>
+      <!-- the sections go here -->
+    </details>
+  </nav>
+</div>
+```
+
+```js
+import { Draggable, mountVisualizer } from "/piano-visualizer/visualizer-ui.js";
+
+const viz = mountVisualizer({
+  container: document.getElementById("canvasContainer"), // position: relative
+  settings: document.getElementById("visualizerSettings"),
+  isRunning: () => rafId !== null, // frames are being ticked
+  getCurrentTime: () => midy.resumeTime, // position to redraw at while idle
+  onEnded: () => stopRaf(), // the worker has drawn all notes
+});
+const { worker, dpr, mainCanvas, nudge } = viz;
+worker.postMessage({ type: "call", method: "setNotes", args: [notes] });
+worker.postMessage({ type: "tick", currentTime });
+new Draggable(document.getElementById("controls"), {
+  handle: document.querySelector("#controls > details > summary"),
+});
+```
+
+- The page needs Bootstrap's CSS. The canvases, background layers and the panel
+  are styled by the module (it adds a `<style>`).
+- `mountVisualizer` returns
+  `{ worker, dpr, mainCanvas, keyboardCanvas, particleCanvas, lineCanvas,
+  backgroundImageEl, backgroundVideoEl, resize, nudge, getKeyboardView }`.
+  `nudge()` redraws at the current position while idle (call it after changing
+  something). `getKeyboardView()` returns the keyboard layout as set in the
+  panel (`noteDirection`, `showPiano`, `keyboardOptions.keyAspectRatio`,
+  `effects.pianoPosition`) — pass it to `calcKeyLayout()` / `hitTestKey()` to
+  find the key under a pointer.
+- The element ids of the settings (`speedFactor`, `startDelay`, `noteDirection`,
+  ...) are created by the module. `startDelay` is not handled by it: it belongs
+  to the playback of the app.
+- The module re-exports `calcKeyLayout`, `hitTestKey` and
+  `extractNotesFromMidy`.
+- The worker is created from `visualizer-worker.js` next to the module (same
+  origin). If the module is loaded from another site, a Blob module worker
+  imports it instead (that site must send CORS headers).
+- Background presets (`data/*.webp`) are resolved relative to the module.
+- **Pruned CSS:** if the page prunes unused Bootstrap CSS (`drop-inline-css`),
+  the classes used by the settings markup have to appear in the page's HTML.
+  `BOOTSTRAP_CLASSES` (exported) lists them; the apps put them on a hidden
+  element (`style="display:none !important"`). Update that element when the
+  markup in `visualizer-ui.js` starts to use another Bootstrap class.
+- Record (video recording of the canvases) is not part of the module: it needs
+  the audio of the app.
+
 ## Options
 
 ```js
@@ -338,6 +442,7 @@ visualizer.onEnded = () => console.log("playback complete");
     pressShadowOffset: 2,
     gradientEffect: false,
     gradientColors: ["rgba(255,255,255,0.2)", "rgba(0,0,0,0.2)"],
+    labels: "none",                // note names on the C keys: "none" | "c" (C4, C5, ...) | "do" (ド4, ド5, ...)
   },
 
   fogOptions: {

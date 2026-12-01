@@ -135,6 +135,9 @@ const defaultOptions = {
     pressShadowOffset: 2,
     gradientEffect: false,
     gradientColors: ["rgba(255,255,255,0.2)", "rgba(0,0,0,0.2)"],
+    // Note names on the C keys (C4 = middle C = MIDI 60):
+    // "none" | "c" (C4, C5, ...) | "do" (ド4, ド5, ...)
+    labels: "none",
   },
   particleOptions: {
     type: "burst", // "none" | "burst" | "spark" | "steam" | "electric" | "fire" | "star" | "bubble" | "confetti"
@@ -190,6 +193,110 @@ function deepMerge(base, override) {
   return out;
 }
 
+// ---- Key layout / hit test (shared by the visualizer and the game UI) -----
+//
+// Pure functions so the main thread can locate a key under the pointer with
+// exactly the same geometry that the worker uses to draw the keyboard.
+
+const WHITE_KEY_COUNT = 52; // A0 - C8
+
+// White keys in drawing order (index = white key index).
+const whiteKeyNotes = (() => {
+  const notes = [];
+  for (let n = 21; n <= 108; n++) {
+    if (!isBlackTable[n % 12]) notes.push(n);
+  }
+  return notes;
+})();
+
+function resolveLayoutOptions(options) {
+  return {
+    noteDirection: options.noteDirection ?? defaultOptions.noteDirection,
+    keyboardOptions: {
+      ...defaultOptions.keyboardOptions,
+      ...options.keyboardOptions,
+    },
+    effects: { ...defaultOptions.effects, ...options.effects },
+  };
+}
+
+// width / height are canvas pixels. option values may be strings (they come
+// straight from <input>.value), so everything is coerced with Number().
+export function calcKeyLayout(width, height, options) {
+  const { noteDirection, keyboardOptions, effects } = resolveLayoutOptions(
+    options,
+  );
+  const keyAspectRatio = Number(keyboardOptions.keyAspectRatio);
+  const pp = Number(effects.pianoPosition);
+  const layout = {
+    whiteKeyCount: WHITE_KEY_COUNT,
+    keyWidth: 0,
+    keyHeight: 0,
+    pianoX: 0,
+    pianoY: 0,
+  };
+  if (noteDirection === "down" || noteDirection === "up") {
+    layout.keyWidth = width / WHITE_KEY_COUNT;
+    layout.keyHeight = layout.keyWidth * keyAspectRatio;
+    layout.pianoX = 0;
+    // pp=0: default edge (down=bottom, up=top), pp=1: opposite edge
+    if (noteDirection === "down") {
+      layout.pianoY = (1 - pp) * (height - layout.keyHeight);
+    } else {
+      layout.pianoY = pp * (height - layout.keyHeight);
+    }
+  } else {
+    layout.keyHeight = height / WHITE_KEY_COUNT;
+    layout.keyWidth = layout.keyHeight * keyAspectRatio;
+    layout.pianoY = 0;
+    if (noteDirection === "right") {
+      layout.pianoX = (1 - pp) * (width - layout.keyWidth);
+    } else {
+      layout.pianoX = pp * (width - layout.keyWidth);
+    }
+  }
+  return layout;
+}
+
+// Returns the MIDI note number (21-108) of the key at (x, y) in canvas
+// pixels, or -1 when no key is there. Black keys are drawn over white keys,
+// so they are tested first.
+export function hitTestKey(layout, options, x, y) {
+  const { noteDirection, keyboardOptions } = resolveLayoutOptions(options);
+  const { keyWidth, keyHeight, pianoX, pianoY } = layout;
+  const blackW = Number(keyboardOptions.blackKeyWidthFactor);
+  const blackH = Number(keyboardOptions.blackKeyHeightFactor);
+  const isVertical = noteDirection === "down" || noteDirection === "up";
+
+  for (let n = 21; n <= 108; n++) {
+    if (!isBlackTable[n % 12]) continue;
+    // index of the white key just below this black key
+    const wi = whiteKeyIndexTable[n];
+    let kx, ky;
+    if (isVertical) {
+      kx = wi * keyWidth + keyWidth * 0.7;
+      ky = pianoY;
+    } else {
+      kx = pianoX;
+      ky = wi * keyHeight + keyHeight * 0.7;
+    }
+    const kw = keyWidth * blackW;
+    const kh = keyHeight * blackH;
+    if (kx <= x && x < kx + kw && ky <= y && y < ky + kh) return n;
+  }
+
+  let wi;
+  if (isVertical) {
+    if (y < pianoY || pianoY + keyHeight <= y) return -1;
+    wi = Math.floor(x / keyWidth);
+  } else {
+    if (x < pianoX || pianoX + keyWidth <= x) return -1;
+    wi = Math.floor(y / keyHeight);
+  }
+  if (wi < 0 || WHITE_KEY_COUNT <= wi) return -1;
+  return whiteKeyNotes[wi];
+}
+
 // ---- PianoVisualizer -----------------------------------------------------
 //
 // Usage (main thread):
@@ -214,6 +321,8 @@ export class PianoVisualizer {
   #notes = null;
   #noteIndex = 0;
   #activeKeys = new Array(128).fill(null);
+  // Keys lit by the player (key clicks / detected mic pitch), see setUserKey().
+  #userKeys = new Array(128).fill(null);
   #particles = [];
   #animId = null;
   #getTime = null;
@@ -407,6 +516,7 @@ export class PianoVisualizer {
       "keyboardOptions.opacity": () => this.renderKeyboard(),
       "keyboardOptions.gradientEffect": () => this.renderKeyboard(),
       "keyboardOptions.pressEffect": () => this.renderKeyboard(),
+      "keyboardOptions.labels": () => this.renderKeyboard(),
       "channelColors": () => this.#recolorNotes(),
       "programColors": () => this.#recolorNotes(),
       "noteOptions.defaultNoteColor": () => this.#recolorNotes(),
@@ -419,6 +529,19 @@ export class PianoVisualizer {
       // },
     };
     hooks[path]?.();
+  }
+
+  // Light a key in the given color (null = release). Used by the game for
+  // the player's input. Redraws the keyboard right away so it also works
+  // while no frames are being ticked (idle / paused).
+  setUserKey(noteNumber, color) {
+    this.#userKeys[noteNumber] = color ?? null;
+    this.renderKeyboard();
+  }
+
+  clearUserKeys() {
+    this.#userKeys.fill(null);
+    this.renderKeyboard();
   }
 
   // Render the static keyboard (call after resize / option change)
@@ -480,33 +603,10 @@ export class PianoVisualizer {
   // ---- Private: layout ---------------------------------------------------
 
   #updateKeyLayout() {
-    const {
-      noteDirection,
-      keyboardOptions: { keyAspectRatio },
-      effects: { pianoPosition },
-    } = this.options;
-    const pp = pianoPosition;
-    this.whiteKeyCount = 52;
-    if (noteDirection === "down" || noteDirection === "up") {
-      this.keyWidth = this.width / this.whiteKeyCount;
-      this.keyHeight = this.keyWidth * keyAspectRatio;
-      this.pianoX = 0;
-      // pp=0: default edge (down=bottom, up=top), pp=1: opposite edge
-      if (noteDirection === "down") {
-        this.pianoY = (1 - pp) * (this.height - this.keyHeight);
-      } else {
-        this.pianoY = pp * (this.height - this.keyHeight);
-      }
-    } else {
-      this.keyHeight = this.height / this.whiteKeyCount;
-      this.keyWidth = this.keyHeight * keyAspectRatio;
-      this.pianoY = 0;
-      if (noteDirection === "right") {
-        this.pianoX = (1 - pp) * (this.width - this.keyWidth);
-      } else {
-        this.pianoX = pp * (this.width - this.keyWidth);
-      }
-    }
+    Object.assign(
+      this,
+      calcKeyLayout(this.width, this.height, this.options),
+    );
   }
 
   #computeScrollSpeed() {
@@ -1159,6 +1259,7 @@ export class PianoVisualizer {
         "#000",
       );
     }
+    this.#drawKeyLabels();
   }
 
   #drawHorizontalKeyboard() {
@@ -1194,12 +1295,71 @@ export class PianoVisualizer {
         "#000",
       );
     }
+    this.#drawKeyLabels();
+  }
+
+  // Note names (keyboardOptions.labels) on the C keys. They are drawn on the
+  // part of the white key that the black keys never cover (the lower part of
+  // the key when the keys are vertical, the right end when they are
+  // horizontal), after all keys so nothing is drawn over them.
+  #drawKeyLabels() {
+    const { keyboardOptions, noteDirection } = this.options;
+    const mode = keyboardOptions.labels;
+    if (mode !== "c" && mode !== "do") return;
+    const ctx = this.keyboardCtx;
+    const vertical = noteDirection === "down" || noteDirection === "up";
+    // "ド4" is wider than "C4" (a full-width character)
+    const widthFactor = mode === "do" ? 0.25 : 0.33;
+    const size = vertical
+      ? Math.max(6, Math.min(this.keyWidth * 0.62, this.keyHeight * 0.3))
+      : Math.max(
+        6,
+        Math.min(this.keyHeight * 0.85, this.keyWidth * widthFactor),
+      );
+    const pad = size * 0.25;
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.shadowColor = "transparent";
+    ctx.font = `${size}px sans-serif`;
+    ctx.fillStyle = "rgba(0,0,0,0.75)";
+    let wi = 0;
+    for (let n = 21; n <= 108; n++) {
+      if (isBlackTable[n % 12]) continue;
+      if (n % 12 === 0) {
+        const text = (mode === "do" ? "ド" : "C") + (Math.floor(n / 12) - 1);
+        // a pressed key is drawn smaller and lower, the label follows it
+        const pressed = keyboardOptions.pressEffect &&
+          (this.#userKeys[n] || this.#activeKeys[n]);
+        const offset = pressed ? keyboardOptions.pressDepth : 0;
+        const scale = pressed ? keyboardOptions.pressScale : 1;
+        if (vertical) {
+          ctx.textAlign = "center";
+          ctx.textBaseline = "bottom";
+          ctx.fillText(
+            text,
+            wi * this.keyWidth + (this.keyWidth * scale) / 2,
+            this.pianoY + offset + this.keyHeight * scale - pad,
+          );
+        } else {
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillText(
+            text,
+            this.pianoX + this.keyWidth * scale - pad,
+            wi * this.keyHeight + offset + (this.keyHeight * scale) / 2,
+          );
+        }
+      }
+      wi++;
+    }
+    ctx.restore();
   }
 
   #drawKey(noteNumber, x, y, w, h, defaultColor) {
     const ctx = this.keyboardCtx;
     const { keyboardOptions, effects, noteOpacity } = this.options;
-    const activeColor = this.#activeKeys[noteNumber];
+    const activeColor = this.#userKeys[noteNumber] ||
+      this.#activeKeys[noteNumber];
     const color = activeColor || defaultColor;
     let offsetY = 0, drawW = w, drawH = h;
     if (keyboardOptions.pressEffect && activeColor) {

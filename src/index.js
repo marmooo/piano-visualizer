@@ -1,5 +1,9 @@
 import { MIDIPlayer } from "https://cdn.jsdelivr.net/npm/@marmooo/midi-player@0.0.9/+esm";
-import { extractNotesFromMidy } from "./piano-visualizer.js";
+import {
+  Draggable,
+  extractNotesFromMidy,
+  mountVisualizer,
+} from "./visualizer-ui.js";
 import { Modal } from "https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/+esm";
 import { MidiLibrary } from "https://marmooo.github.io/free-midi/midi-library.js";
 import {
@@ -169,7 +173,7 @@ async function loadSoundFontLibrary() {
     soundFontListLoaded = true;
   } catch (err) {
     console.error("Failed to load SoundFont library:", err);
-    el.textContent = t("soundFontLoadFailed");
+    el.textContent = "Failed to load the SoundFont list.";
   }
 }
 
@@ -191,149 +195,6 @@ document.getElementById("openSoundFontLibrary").addEventListener(
 // ---------------------------------------------------------------------------
 // Visualizer
 // ---------------------------------------------------------------------------
-
-class Draggable {
-  static defaultOptions = {
-    offset: 10,
-    // a finger needs a wider edge to grab than a mouse pointer does
-    touchOffset: 16,
-    // pointer travel (px) before a press counts as a drag
-    dragThreshold: 4,
-  };
-  static draggableElements = new Set();
-  static highestZIndex = 1;
-  element;
-  options = {};
-  isDragging = false;
-  pointerId = null;
-  moved = false; // the pointer moved far enough to be a drag, not a tap
-  suppressClick = false;
-  startX;
-  startY;
-  initialLeft;
-  initialTop;
-
-  constructor(element, options = {}) {
-    this.element = element;
-    this.options = { ...Draggable.defaultOptions, ...options };
-    Draggable.draggableElements.add(this.element);
-    this.init();
-  }
-
-  init() {
-    this.element.style.position = "absolute";
-    this.element.style.cursor = "grab";
-    this.element.addEventListener("pointerdown", this.onPointerDown);
-    this.element.addEventListener("pointermove", this.onPointerMove);
-    this.element.addEventListener("pointerup", this.onPointerUp);
-    // A touch that the browser takes over for scrolling / zooming ends with
-    // pointercancel, and capture can be lost without a pointerup.
-    this.element.addEventListener("pointercancel", this.onPointerUp);
-    this.element.addEventListener("lostpointercapture", this.onPointerUp);
-    this.element.addEventListener("click", this.onClick, true);
-    if (!this.element.style.zIndex) {
-      Draggable.highestZIndex += 1;
-      this.element.style.zIndex = Draggable.highestZIndex;
-    }
-  }
-
-  isInBorder(event) {
-    const { offset, touchOffset, handle } = this.options;
-    if (handle && handle.contains(event.target)) return true;
-    const edge = event.pointerType === "mouse" ? offset : touchOffset;
-    const rect = this.element.getBoundingClientRect();
-    const x = event.clientX - rect.left;
-    const y = event.clientY - rect.top;
-    if (x <= edge) return true;
-    if (y <= edge) return true;
-    if (rect.width - x <= edge) return true;
-    if (rect.height - y <= edge) return true;
-    return false;
-  }
-
-  // Keep the panel reachable: it can not be dragged out of its parent. When
-  // it is larger than the parent it can still be moved to see all of it.
-  clamp(value, elementSize, parentSize) {
-    const room = parentSize - elementSize;
-    return Math.min(Math.max(value, Math.min(0, room)), Math.max(0, room));
-  }
-
-  onPointerDown = (event) => {
-    if (this.isDragging) return; // one pointer at a time
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    if (!this.isInBorder(event)) return;
-    event.preventDefault();
-    this.isDragging = true;
-    this.moved = false;
-    this.pointerId = event.pointerId;
-    this.startX = event.clientX;
-    this.startY = event.clientY;
-    this.initialLeft = this.element.offsetLeft;
-    this.initialTop = this.element.offsetTop;
-    Draggable.highestZIndex += 1;
-    this.element.style.zIndex = Draggable.highestZIndex;
-  };
-
-  onPointerMove = (event) => {
-    if (!this.isDragging || event.pointerId !== this.pointerId) return;
-    const dx = event.clientX - this.startX;
-    const dy = event.clientY - this.startY;
-    if (!this.moved) {
-      if (Math.hypot(dx, dy) < this.options.dragThreshold) return;
-      // Capture only once it is a real drag: a captured pointer sends its
-      // click to the panel, which would stop a tap on a <summary> handle
-      // from toggling it.
-      this.moved = true;
-      this.element.setPointerCapture(event.pointerId);
-      this.element.style.cursor = "grabbing";
-    }
-    let left = this.initialLeft + dx;
-    let top = this.initialTop + dy;
-    const parent = this.element.offsetParent;
-    if (parent) {
-      left = this.clamp(left, this.element.offsetWidth, parent.clientWidth);
-      top = this.clamp(top, this.element.offsetHeight, parent.clientHeight);
-    }
-    this.element.style.left = left + "px";
-    this.element.style.top = top + "px";
-  };
-
-  onPointerUp = (event) => {
-    if (!this.isDragging || event.pointerId !== this.pointerId) return;
-    this.isDragging = false;
-    this.pointerId = null;
-    if (this.element.hasPointerCapture(event.pointerId)) {
-      this.element.releasePointerCapture(event.pointerId);
-    }
-    this.element.style.cursor = "grab";
-    if (this.moved) {
-      // dropping a handle must not also toggle it (the click comes right
-      // after pointerup, before any timer)
-      this.suppressClick = true;
-      setTimeout(() => {
-        this.suppressClick = false;
-      }, 0);
-    }
-  };
-
-  onClick = (event) => {
-    if (!this.suppressClick) return;
-    this.suppressClick = false;
-    event.preventDefault();
-    event.stopPropagation();
-  };
-
-  destroy() {
-    this.element.removeEventListener("pointerdown", this.onPointerDown);
-    this.element.removeEventListener("pointermove", this.onPointerMove);
-    this.element.removeEventListener("pointerup", this.onPointerUp);
-    this.element.removeEventListener("pointercancel", this.onPointerUp);
-    this.element.removeEventListener("lostpointercapture", this.onPointerUp);
-    this.element.removeEventListener("click", this.onClick, true);
-    Draggable.draggableElements.delete(this.element);
-    this.element.style = "";
-  }
-}
 
 function toggleDarkMode() {
   const html = document.documentElement;
@@ -553,40 +414,26 @@ async function loadFile(file) {
   }
 }
 
-// ---- Canvas / Worker setup -----------------------------------------------
+// ---- Visualizer (canvases, worker and display settings: visualizer-ui.js) --
 
-const dpr = globalThis.devicePixelRatio || 1;
-const mainCanvas = document.getElementById("mainCanvas");
-const keyboardCanvas = document.getElementById("keyboardCanvas");
-const particleCanvas = document.getElementById("particleCanvas");
-const lineCanvas = document.getElementById("lineCanvas");
-
-const offMain = mainCanvas.transferControlToOffscreen();
-const offKeyboard = keyboardCanvas.transferControlToOffscreen();
-const offParticle = particleCanvas.transferControlToOffscreen();
-const offLine = lineCanvas.transferControlToOffscreen();
-const worker = new Worker("./visualizer-worker.js", { type: "module" });
-worker.postMessage(
-  {
-    type: "init",
-    mainCanvas: offMain,
-    keyboardCanvas: offKeyboard,
-    particleCanvas: offParticle,
-    lineCanvas: offLine,
-  },
-  [offMain, offKeyboard, offParticle, offLine],
-);
-worker.addEventListener("message", (e) => {
-  if (e.data.type === "ended") stopRaf();
+const viz = mountVisualizer({
+  container: document.getElementById("canvasContainer"),
+  settings: document.getElementById("visualizerSettings"),
+  isRunning: () => rafId !== null,
+  getCurrentTime: () => midy.resumeTime,
+  onEnded: () => stopRaf(),
 });
-
-function resize() {
-  const width = mainCanvas.clientWidth * dpr;
-  const height = mainCanvas.clientHeight * dpr;
-  worker.postMessage({ type: "call", method: "resize", args: [width, height] });
-}
-resize();
-globalThis.addEventListener("resize", resize);
+const {
+  worker,
+  dpr,
+  mainCanvas,
+  keyboardCanvas,
+  particleCanvas,
+  lineCanvas,
+  backgroundImageEl,
+  backgroundVideoEl,
+  nudge,
+} = viz;
 
 // Make the configuration panel draggable. The "Configuration" summary acts
 // as a drag handle (a tap on it opens / closes the panel) in addition to the
@@ -596,101 +443,6 @@ new Draggable(controls, {
   handle: controls.querySelector(":scope > details > summary"),
 });
 
-// ---- Background image / video ---------------------------------------------
-//
-// The background layer is a plain <img>/<video> element placed behind the
-// canvases (see .backgroundLayer in index.html), shown centered, scaled to
-// fit without cropping (object-fit: contain), and not tiled.
-//
-// API: after loadBackground() resolves, `backgroundImageEl` / `backgroundVideoEl`
-// are exported on globalThis so users can freely restyle them, e.g.:
-//
-//   globalThis.backgroundImageEl.style.opacity = "0.5";
-//   globalThis.backgroundImageEl.style.filter = "blur(4px)";
-//   globalThis.backgroundVideoEl.style.objectFit = "cover";
-//
-const backgroundImageEl = document.getElementById("backgroundImage");
-const backgroundVideoEl = document.getElementById("backgroundVideo");
-globalThis.backgroundImageEl = backgroundImageEl;
-globalThis.backgroundVideoEl = backgroundVideoEl;
-
-const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "ogv", "ogg", "mov"]);
-
-function isVideoUrl(url) {
-  const ext = url.split(".").pop().toLowerCase();
-  return VIDEO_EXTENSIONS.has(ext);
-}
-
-function hideBackground() {
-  backgroundImageEl.hidden = true;
-  backgroundVideoEl.hidden = true;
-  backgroundVideoEl.pause();
-  backgroundVideoEl.removeAttribute("src");
-  backgroundImageEl.removeAttribute("src");
-}
-
-function showImageBackground(src) {
-  backgroundVideoEl.hidden = true;
-  backgroundVideoEl.pause();
-  backgroundVideoEl.removeAttribute("src");
-  backgroundImageEl.src = src;
-  backgroundImageEl.hidden = false;
-}
-
-function showVideoBackground(src) {
-  backgroundImageEl.hidden = true;
-  backgroundImageEl.removeAttribute("src");
-  backgroundVideoEl.src = src;
-  backgroundVideoEl.hidden = false;
-  backgroundVideoEl.play().catch(() => {});
-}
-
-// Show a background from a URL (preset path or object URL). Whether it's an
-// image or video is determined from the file extension.
-function loadBackgroundUrl(url) {
-  if (isVideoUrl(url)) {
-    showVideoBackground(url);
-  } else {
-    showImageBackground(url);
-  }
-}
-
-// Load a same-origin object URL from a user-selected file. The file's type
-// is known directly from `file.type`, so this doesn't rely on the extension.
-function loadBackgroundFile(file) {
-  if (!file) return;
-  const url = URL.createObjectURL(file);
-  if (file.type.startsWith("video/")) {
-    showVideoBackground(url);
-  } else if (file.type.startsWith("image/")) {
-    showImageBackground(url);
-  }
-}
-
-document.getElementById("backgroundPreset").addEventListener(
-  "change",
-  (event) => {
-    const value = event.currentTarget.value;
-    const fileInput = document.getElementById("backgroundFile");
-    if (value === "custom") {
-      fileInput.click();
-    } else {
-      if (!value) {
-        hideBackground();
-      } else {
-        loadBackgroundUrl(value);
-      }
-    }
-  },
-);
-
-document.getElementById("backgroundFile").addEventListener(
-  "change",
-  (event) => {
-    loadBackgroundFile(event.target.files[0]);
-  },
-);
-
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     pauseVisualizer();
@@ -698,279 +450,6 @@ document.addEventListener("visibilitychange", () => {
     resumeVisualizer();
   }
 });
-
-// ---- Option controls -----------------------------------------------------
-
-// When not playing, send one tick at the current position so option changes
-// are immediately visible on the canvas.
-function nudge() {
-  if (rafId === null) {
-    worker.postMessage({ type: "tick", currentTime: midy.resumeTime ?? 0 });
-  }
-}
-
-document.getElementById("showPiano").addEventListener("change", (event) => {
-  const val = event.currentTarget.value;
-  keyboardCanvas.style.display = val === "none" ? "none" : "block";
-  worker.postMessage({
-    type: "call",
-    method: "updateOption",
-    args: ["showPiano", val],
-  });
-  nudge();
-});
-
-for (
-  const option of [
-    "noteDirection",
-    "speedFactor",
-    "scrollDistanceFactor",
-    "noteOptions.thickness",
-    "keyboardOptions.keyAspectRatio",
-    "effects.pianoPosition",
-  ]
-) {
-  document.getElementById(option).addEventListener("change", (event) => {
-    worker.postMessage({
-      type: "call",
-      method: "updateOption",
-      args: [option, event.currentTarget.value],
-    });
-    nudge();
-  });
-}
-
-for (
-  const option of [
-    "effects.glow",
-    "effects.bounce",
-    "effects.ignite",
-    "noteOptions.fadeEffect",
-    "keyboardOptions.gradientEffect",
-    "keyboardOptions.pressEffect",
-  ]
-) {
-  document.getElementById("particleOptions.type").addEventListener(
-    "change",
-    (event) => {
-      worker.postMessage({
-        type: "call",
-        method: "updateOption",
-        args: ["particleOptions.type", event.currentTarget.value],
-      });
-      nudge();
-    },
-  );
-  document.getElementById(option).addEventListener("change", (event) => {
-    worker.postMessage({
-      type: "call",
-      method: "updateOption",
-      args: [option, event.currentTarget.checked],
-    });
-    nudge();
-  });
-}
-
-// ---- Fog controls --------------------------------------------------------
-
-function updateFogTargets() {
-  const targets = ["top", "bottom", "left", "right", "pianoNear", "pianoFar"]
-    .filter((t) => document.getElementById(`fog.${t}`).checked);
-  worker.postMessage({
-    type: "call",
-    method: "updateOption",
-    args: ["fogOptions.targets", targets],
-  });
-  nudge();
-}
-for (const t of ["top", "bottom", "left", "right", "pianoNear", "pianoFar"]) {
-  document.getElementById(`fog.${t}`).addEventListener(
-    "change",
-    updateFogTargets,
-  );
-}
-
-function updateFogColor() {
-  const hex = document.getElementById("fogOptions.color").value;
-  const opacity = parseFloat(
-    document.getElementById("fogOptions.opacity").value,
-  );
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  worker.postMessage({
-    type: "call",
-    method: "updateOption",
-    args: ["fogOptions.color", `rgba(${r},${g},${b},${opacity})`],
-  });
-  nudge();
-}
-document.getElementById("fogOptions.color").addEventListener(
-  "input",
-  updateFogColor,
-);
-document.getElementById("fogOptions.opacity").addEventListener(
-  "input",
-  updateFogColor,
-);
-
-document.getElementById("fogOptions.size").addEventListener(
-  "input",
-  (event) => {
-    worker.postMessage({
-      type: "call",
-      method: "updateOption",
-      args: ["fogOptions.size", parseFloat(event.currentTarget.value)],
-    });
-    nudge();
-  },
-);
-
-// ---- Color controls -------------------------------------------------------
-
-const defaultChannelColors = [
-  "#ff6666",
-  "#ff9966",
-  "#ffcc66",
-  "#ccff66",
-  "#66ff66",
-  "#66ffcc",
-  "#66ccff",
-  "#6699ff",
-  "#9966ff",
-  "#cc66ff",
-  "#ff66cc",
-  "#ff6699",
-  "#999999",
-  "#99cc66",
-  "#66ffff",
-  "#ff99cc",
-];
-
-const channelColors = [...defaultChannelColors];
-
-(function buildChannelColorPickers() {
-  const container = document.getElementById("channelColorPickers");
-  container.style.display = "grid";
-  container.style.gridTemplateColumns = "repeat(4, 1fr)";
-  container.style.gap = "4px";
-  for (let ch = 0; ch < 16; ch++) {
-    const label = document.createElement("label");
-    label.className = "d-flex flex-column align-items-center small";
-    const input = document.createElement("input");
-    input.type = "color";
-    input.id = `channelColor.${ch}`;
-    input.value = defaultChannelColors[ch];
-    input.className = "form-control form-control-color p-0";
-    input.style.width = "32px";
-    input.style.height = "32px";
-    input.addEventListener("input", (event) => {
-      channelColors[ch] = event.currentTarget.value;
-      worker.postMessage({
-        type: "call",
-        method: "updateOption",
-        args: ["channelColors", [...channelColors]],
-      });
-      nudge();
-    });
-    label.appendChild(input);
-    label.appendChild(document.createTextNode(`ch${ch + 1}`));
-    container.appendChild(label);
-  }
-})();
-
-document.getElementById("noteOpacity").addEventListener("input", (event) => {
-  worker.postMessage({
-    type: "call",
-    method: "updateOption",
-    args: ["noteOpacity", parseFloat(event.currentTarget.value)],
-  });
-  nudge();
-});
-
-document.getElementById("keyboardOptions.opacity").addEventListener(
-  "input",
-  (event) => {
-    worker.postMessage({
-      type: "call",
-      method: "updateOption",
-      args: ["keyboardOptions.opacity", parseFloat(event.currentTarget.value)],
-    });
-    nudge();
-  },
-);
-
-document.getElementById("lineOptions.color").addEventListener(
-  "input",
-  (event) => {
-    worker.postMessage({
-      type: "call",
-      method: "updateOption",
-      args: ["lineOptions.color", event.currentTarget.value],
-    });
-    nudge();
-  },
-);
-
-document.getElementById("lineOptions.opacity").addEventListener(
-  "input",
-  (event) => {
-    worker.postMessage({
-      type: "call",
-      method: "updateOption",
-      args: ["lineOptions.opacity", parseFloat(event.currentTarget.value)],
-    });
-    nudge();
-  },
-);
-
-document.getElementById("noteOptions.drawMethod").addEventListener(
-  "change",
-  (event) => {
-    worker.postMessage({
-      type: "call",
-      method: "updateOption",
-      args: ["noteOptions.drawMethod", event.currentTarget.value],
-    });
-    nudge();
-  },
-);
-
-document.getElementById("noteOptions.strokeOnly").addEventListener(
-  "change",
-  (event) => {
-    worker.postMessage({
-      type: "call",
-      method: "updateOption",
-      args: ["noteOptions.strokeOnly", event.currentTarget.checked],
-    });
-    nudge();
-  },
-);
-
-document.getElementById("noteOptions.strokeDash").addEventListener(
-  "change",
-  (event) => {
-    worker.postMessage({
-      type: "call",
-      method: "updateOption",
-      args: ["noteOptions.strokeDash", event.currentTarget.value],
-    });
-    nudge();
-  },
-);
-
-document.getElementById("noteOptions.strokeWidth").addEventListener(
-  "input",
-  (event) => {
-    worker.postMessage({
-      type: "call",
-      method: "updateOption",
-      args: ["noteOptions.strokeWidth", parseFloat(event.currentTarget.value)],
-    });
-    nudge();
-  },
-);
 
 // ---- Audio ---------------------------------------------------------------
 
