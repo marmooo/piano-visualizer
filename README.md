@@ -340,11 +340,18 @@ Note, Fog, Effects). piano-visualizer's own app uses it, and so can other apps
 ```
 
 ```js
-import { Draggable, mountVisualizer } from "/piano-visualizer/visualizer-ui.js";
+import {
+  Draggable,
+  loadSettingsTemplate,
+  mountVisualizer,
+} from "/piano-visualizer/visualizer-ui.js";
 
 const viz = mountVisualizer({
   container: document.getElementById("canvasContainer"), // position: relative
   settings: document.getElementById("visualizerSettings"),
+  // the settings markup: the <template> of the page, or one fetched in the page's language
+  template: document.getElementById("visualizerSettingsTemplate"),
+  // template: await loadSettingsTemplate(document.documentElement.lang),
   isRunning: () => rafId !== null, // frames are being ticked
   getCurrentTime: () => midy.resumeTime, // position to redraw at while idle
   onEnded: () => stopRaf(), // the worker has drawn all notes
@@ -376,11 +383,20 @@ new Draggable(document.getElementById("controls"), {
   origin). If the module is loaded from another site, a Blob module worker
   imports it instead (that site must send CORS headers).
 - Background presets (`data/*.webp`) are resolved relative to the module.
-- **Pruned CSS:** if the page prunes unused Bootstrap CSS (`drop-inline-css`),
-  the classes used by the settings markup have to appear in the page's HTML.
-  `BOOTSTRAP_CLASSES` (exported) lists them; the apps put them on a hidden
-  element (`style="display:none !important"`). Update that element when the
-  markup in `visualizer-ui.js` starts to use another Bootstrap class.
+- **The settings markup and its texts are not in the module but in the HTML of
+  each language** (`<template id="visualizerSettingsTemplate">` in `index.html`,
+  `en/index.html`, `ja/index.html`), where the translations are kept. An app
+  that embeds the visualizer takes it from there: `loadSettingsTemplate(lang)`
+  fetches the template from the language page of the visualizer site (falling
+  back to the default page), so a change or a translation made here shows up in
+  the app, too.
+- **Pruned CSS:** the classes of the settings markup are in the page of
+  piano-visualizer, where `drop-inline-css` sees them. An app that embeds the
+  settings has to keep Bootstrap's CSS unpruned (the markup arrives at runtime).
+  The module also creates a few classes from JS (`BOOTSTRAP_CLASSES`, exported);
+  a page that prunes unused CSS puts them on a hidden element
+  (`style="display:none !important"`, Bootstrap's `d-flex` etc. win over the
+  `hidden` attribute).
 - Record (video recording of the canvases) is not part of the module: it needs
   the audio of the app.
 
@@ -476,3 +492,27 @@ always transparent.
 
 The Global panel offers built-in presets and a custom file picker. Images and
 videos are supported.
+
+## Languages
+
+The app comes in English and Japanese: `src/index.html` (default, English),
+`src/en/index.html` and `src/ja/index.html`. All three load the same `index.js`;
+the language is `document.documentElement.lang`. Texts are kept in the HTML as
+far as possible:
+
+- everything visible (headings, buttons, modals, the settings in
+  `#visualizerSettingsTemplate`, the "Drop a file here." text in the `<style>`)
+  is written in each page;
+- the few texts that JS shows (messages, the record button) are `data-*`
+  attributes of `<div id="i18n" hidden>` of each page, read by `t("key")` in
+  `index.js` (`data-record-start` is `t("recordStart")`);
+- the "Note names" switch (`#keyboardOptions.labels`) says in `data-label` which
+  names its page shows: `c` (C4) in the English pages, `do` (ド4) in the
+  Japanese page (the library option `keyboardOptions.labels` is `"none"`, `"c"`
+  or `"do"`);
+- the language select (`#lang`) goes to `/piano-visualizer/<lang>/`; the pages
+  link each other with `hreflang`.
+
+To add a language: copy `ja/index.html` to `<lang>/index.html`, translate it
+(including the `<template>` and the `#i18n` attributes), add it to the `#lang`
+select and the `hreflang` links of the pages.

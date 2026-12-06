@@ -12,6 +12,9 @@
     <meta property="og:url" content="https://marmooo.github.io/piano-visualizer/">
     <meta property="og:image" content="https://marmooo.github.io/piano-visualizer/favicon/apple-touch-icon.png">
     <meta name="twitter:card" content="summary">
+    <link rel="alternate" hreflang="x-default" href="https://marmooo.github.io/piano-visualizer/">
+    <link rel="alternate" hreflang="ja" href="https://marmooo.github.io/piano-visualizer/ja/">
+    <link rel="alternate" hreflang="en" href="https://marmooo.github.io/piano-visualizer/en/">
     <script>
       (function() {
         const saved = localStorage.getItem("darkMode");
@@ -112,6 +115,10 @@
             @marmooo/piano-visualizer
           </a>
           <div class="navbar-nav">
+            <select title="language" id="lang" class="form-select form-select-sm">
+              <option value="ja">日本語</option>
+              <option value="en" selected>English</option>
+            </select>
             <button title="toggle dark-mode" id="toggleDarkMode" class="fs-4 btn p-0 ms-1" type="button">🌓</button>
           </div>
         </div>
@@ -135,8 +142,8 @@
         </div>
       </div>
       <div id="midi-player"></div>
-      <!-- bootstrap classes that visualizer-ui.js uses; keeps them in the pruned CSS (drop-inline-css) -->
-      <div style="display:none !important" class="align-items-center d-block d-flex d-inline-block flex-column flex-wrap form-check form-check-inline form-check-input form-control form-control-color form-control-sm form-range form-select form-select-sm gap-1 gap-2 p-0 pb-1 pb-3 pt-1 small w-auto"></div>
+      <!-- bootstrap classes that visualizer-ui.js creates from JS; keeps them in the pruned CSS (drop-inline-css) -->
+      <div style="display:none !important" class="align-items-center d-flex flex-column form-control form-control-color p-0 small"></div>
       <div id="canvasContainer">
         <nav id="controls" class="position-absolute p-3 rounded-3 shadow bg-body-tertiary">
           <details>
@@ -369,10 +376,182 @@
     <script type="importmap">
     {
       "imports": {
-        "mediabunny": "https://cdn.jsdelivr.net/npm/mediabunny@1.66.5/+esm"
+        "mediabunny": "https://cdn.jsdelivr.net/npm/mediabunny@1.56.0/+esm"
       }
     }
     </script>
+    <template id="visualizerSettingsTemplate">
+      <details>
+        <summary>Global</summary>
+        <label class="d-block">Speed:
+          <input class="form-range" type="range" id="speedFactor" min="0.1" max="3" step="0.05" value="1">
+        </label>
+        <label class="d-block">Scroll Distance Factor:
+          <input class="form-range" type="range" id="scrollDistanceFactor" min="0.1" max="3" step="0.05" value="1">
+        </label>
+        <label class="d-block">Start Delay:
+          <input class="form-range" type="range" id="startDelay" min="0.1" max="3" step="0.1" value="2">
+        </label>
+
+        <div class="pb-3">
+          <select class="form-select form-select-sm d-inline-block" id="backgroundPreset">
+            <option value="">Background: None</option>
+            <option value="data/nasa-blue-marble.webp">Image 1: NASA Blue Marble</option>
+            <option value="data/nasa-galaxy.webp">Image 2: NASA Galaxy</option>
+            <option value="data/nasa-drift-ice.webp">Image 3: NASA Drift Ice</option>
+            <option value="data/japan-river.webp">Image 4: Japan River</option>
+            <option value="data/japan-lake.webp">Image 5: Japan Lake</option>
+            <option value="data/japan-sky.webp">Image 6: Japan Sky</option>
+            <option value="data/japan-mountain.webp">Image 7: Japan Mountain</option>
+            <option value="data/japan-pagoda.webp">Image 8: Japan Pagoda</option>
+            <option value="data/japan-cave.webp">Image 9: Japan Cave</option>
+            <option value="data/japan-shrine.webp">Image 10: Japan Shrine</option>
+            <option value="data/fantasy-forest.webp">Image 11: Fantasy Forest</option>
+            <option value="data/fantasy-lake.webp">Image 12: Fantasy Lake</option>
+            <option value="data/fantasy-sea.webp">Image 13: Fantasy Sea</option>
+            <option value="data/fantasy-flare.webp">Image 14: Fantasy Flare</option>
+            <option value="data/cyber-space.webp">Image 15: Cyber Space</option>
+            <option value="data/cyber-network.webp">Image 16: Cyber Network</option>
+            <option value="data/cyber-magic.webp">Image 17: Cyber Magic</option>
+            <option value="data/movie-earth.webm">Move 1: Earth</option>
+            <option value="data/movie-matrix-code.webm">Movie 2: Matrix Code</option>
+            <option value="data/movie-number-stream.webm">Movie 3: Number Stream</option>
+            <option value="data/movie-water.webm">Movie 4: Water</option>
+            <option value="custom">Custom file...</option>
+          </select>
+          <input class="form-control form-control-sm d-inline-block" type="file" id="backgroundFile" accept="image/*,video/*">
+        </div>
+      </details>
+      <details>
+        <summary>Layout</summary>
+        <label class="d-block">
+          <select class="form-select form-select-sm d-inline-block w-auto" id="noteDirection">
+            <option value="down">⬇</option>
+            <option value="up">⬆</option>
+            <option value="left">⬅</option>
+            <option value="right">➡</option>
+          </select>
+          Note Direction
+        </label>
+        <label class="d-block">
+          <select class="form-select form-select-sm d-inline-block w-auto" id="showPiano">
+            <option value="piano">Piano</option>
+            <option value="line">Line</option>
+            <option value="none">None</option>
+          </select>
+          Piano / Line
+        </label>
+        <label class="d-block">Piano / Line Position:
+          <input class="form-range" type="range" id="effects.pianoPosition" min="0" max="1" step="0.05" value="0">
+        </label>
+      </details>
+      <details>
+        <summary>Colors</summary>
+        <div id="channelColorPickers" class="d-flex flex-wrap gap-2 pt-1 pb-3"></div>
+      </details>
+      <details>
+        <summary>Piano</summary>
+        <label class="d-block">Opacity:
+          <input class="form-range" type="range" id="keyboardOptions.opacity" min="0" max="1" step="0.05" value="1">
+        </label>
+        <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="keyboardOptions.gradientEffect">Gradient</label>
+        <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="keyboardOptions.pressEffect" checked>Press</label>
+        <label class="d-block">Key Aspect Ratio (H / W):
+          <input class="form-range" type="range" id="keyboardOptions.keyAspectRatio" min="1" max="8" step="0.1" value="4">
+        </label>
+        <label class="form-check form-switch d-block"><input class="form-check-input" type="checkbox" role="switch" id="keyboardOptions.labels" data-label="c" checked>Note names</label>
+      </details>
+      <details>
+        <summary>Line</summary>
+        <label class="d-block">Opacity:
+          <input class="form-range" type="range" id="lineOptions.opacity" min="0" max="1" step="0.05" value="1">
+        </label>
+        <label class="d-block">Color:
+          <input type="color" id="lineOptions.color" value="#888888" class="form-control form-control-color d-inline-block">
+        </label>
+      </details>
+      <details>
+        <summary>Note</summary>
+        <label class="d-block">Thickness:
+          <input class="form-range" type="range" id="noteOptions.thickness" min="0.1" max="2" step="0.05" value="0.7">
+        </label>
+        <label class="d-block">Opacity:
+          <input class="form-range" type="range" id="noteOpacity" min="0" max="1" step="0.05" value="1">
+        </label>
+        <label class="d-block">
+          <select class="form-select form-select-sm d-inline-block w-auto" id="noteOptions.drawMethod">
+            <option value="roundRect">Round</option>
+            <option value="fillRect">Square</option>
+          </select>
+          Corner
+        </label>
+        <label class="form-check d-block">
+          <input class="form-check-input" type="checkbox" id="noteOptions.strokeOnly">
+          Stroke Only
+        </label>
+        <label class="d-block">
+          <select class="form-select form-select-sm d-inline-block w-auto" id="noteOptions.strokeDash">
+            <option value="none">None</option>
+            <option value="dotted">Dotted</option>
+            <option value="dashed">Dashed</option>
+          </select>
+          Stroke Dash
+        </label>
+        <label class="d-block">Stroke Width:
+          <input class="form-range" type="range" id="noteOptions.strokeWidth" min="1" max="10" step="0.5" value="2">
+        </label>
+      </details>
+      <details>
+        <summary>Fog</summary>
+        <div class="d-flex flex-wrap gap-1 pb-1">
+          <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.top">Top</label>
+          <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.bottom">Bottom</label>
+          <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.left">Left</label>
+          <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.right">Right</label>
+          <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.pianoNear">Piano Near</label>
+          <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.pianoFar">Piano Far</label>
+        </div>
+        <label class="d-block">Color:
+          <input type="color" id="fogOptions.color" value="#000000" class="form-control form-control-color d-inline-block">
+        </label>
+        <label class="d-block">Opacity:
+          <input class="form-range" type="range" id="fogOptions.opacity" min="0" max="1" step="0.05" value="0.85">
+        </label>
+        <label class="d-block">Size:
+          <input class="form-range" type="range" id="fogOptions.size" min="0.05" max="0.6" step="0.01" value="0.25">
+        </label>
+      </details>
+      <details>
+        <summary>Effects</summary>
+        <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="effects.glow">Glow (cost++)</label>
+        <label class="d-block">
+          <select class="form-select form-select-sm d-inline-block w-auto" id="particleOptions.type">
+            <option value="none">None</option>
+            <option value="burst" selected>Burst</option>
+            <option value="spark">Spark</option>
+            <option value="steam">Steam</option>
+            <option value="electric">Electric</option>
+            <option value="fire">Fire</option>
+            <option value="star">Star</option>
+            <option value="bubble">Bubble</option>
+            <option value="confetti">Confetti</option>
+          </select>
+          Particle
+        </label>
+        <hr>
+        <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="noteOptions.fadeEffect">Fade</label>
+        <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="effects.bounce">Bounce</label>
+        <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="effects.ignite">Ignite</label>
+      </details>
+    </template>
+    <div id="i18n" hidden
+      data-sound-font-load-failed="Failed to load the SoundFont list."
+      data-record-start="⏺ Start"
+      data-record-stop="⏹ Stop"
+      data-record-converting="⏳ Converting…"
+      data-alert-no-media-recorder="MediaRecorder is not supported in this browser."
+      data-alert-aac-needs-mp4="AAC (for X) needs MediaRecorder MP4, but this browser only supports: {type}&#10;&#10;Please try it with Chrome or Edge."
+      data-alert-aac-failed="AAC conversion failed. Downloading the original recording instead.&#10;{error}"></div>
     <script type="module" src="/piano-visualizer/index.js"></script>
   </body>
 </html>

@@ -37,7 +37,7 @@ if (!globalThis.crossOriginIsolated) {
 // Select midy WASM build via wasm-feature-detect
 // Priority: threaded-simd > threads > simd > plain wasm
 // ---------------------------------------------------------------------------
-const MIDY_BASE = "https://cdn.jsdelivr.net/gh/marmooo/midy@0.7.6/dist";
+const MIDY_BASE = "https://cdn.jsdelivr.net/gh/marmooo/midy@0.7.5/dist";
 const MIDY_BUILDS = {
   "threaded-simd": `${MIDY_BASE}/midy.wasm-threaded-simd.js`,
   "threads": `${MIDY_BASE}/midy.wasm-threads.js`,
@@ -71,9 +71,22 @@ const MIDI_DB_CLASSICAL = "https://marmooo.github.io/classical-midi-db";
 let currentMidiDb = MIDI_DB_MODERN;
 
 const MEDIABUNNY_AAC_ENCODER_URL =
-  "https://cdn.jsdelivr.net/npm/@mediabunny/aac-encoder@1.66.5/dist/bundles/mediabunny-aac-encoder.mjs";
+  "https://cdn.jsdelivr.net/npm/@mediabunny/aac-encoder@1.62.0/dist/bundles/mediabunny-aac-encoder.mjs";
 
 const htmlLang = document.documentElement.lang;
+
+// Texts used by JS live in the HTML of each language (#i18n, data-* attributes),
+// so translations stay in the HTML.
+const i18n = document.getElementById("i18n");
+function t(key) {
+  return i18n.dataset[key];
+}
+
+function changeLang() {
+  const langObj = document.getElementById("lang");
+  const lang = langObj.options[langObj.selectedIndex].value;
+  location.href = `/piano-visualizer/${lang}/`;
+}
 const globalCSS = getGlobalCSS();
 
 // ---------------------------------------------------------------------------
@@ -173,7 +186,7 @@ async function loadSoundFontLibrary() {
     soundFontListLoaded = true;
   } catch (err) {
     console.error("Failed to load SoundFont library:", err);
-    el.textContent = "Failed to load the SoundFont list.";
+    el.textContent = t("soundFontLoadFailed");
   }
 }
 
@@ -419,6 +432,7 @@ async function loadFile(file) {
 const viz = mountVisualizer({
   container: document.getElementById("canvasContainer"),
   settings: document.getElementById("visualizerSettings"),
+  template: document.getElementById("visualizerSettingsTemplate"),
   isRunning: () => rafId !== null,
   getCurrentTime: () => midy.resumeTime,
   onEnded: () => stopRaf(),
@@ -684,15 +698,11 @@ async function startRecording() {
   const preferMp4 = formatEl?.value === "mp4" || aacForX;
   const mimeType = getSupportedMimeType(preferMp4);
   if (!mimeType) {
-    alert("MediaRecorder is not supported in this browser.");
+    alert(t("alertNoMediaRecorder"));
     return;
   }
   if (aacForX && !mimeType.startsWith("video/mp4")) {
-    alert(
-      "AAC (for X) needs MediaRecorder MP4, but this browser only supports: " +
-        (mimeType || "(none)") +
-        "\n\nPlease try it with Chrome or Edge.",
-    );
+    alert(t("alertAacNeedsMp4").replace("{type}", mimeType || "(none)"));
     return;
   }
 
@@ -729,14 +739,13 @@ async function startRecording() {
     if (aacForX) {
       try {
         const btn = document.getElementById("recordBtn");
-        if (btn) btn.textContent = "⏳ Converting…";
+        if (btn) btn.textContent = t("recordConverting");
         blob = await convertToAacForX(blob);
         ext = "mp4";
       } catch (err) {
         console.error("AAC conversion failed, downloading original:", err);
         alert(
-          "AAC conversion failed. Downloading the original recording instead.\n" +
-            (err?.message || String(err)),
+          t("alertAacFailed").replace("{error}", err?.message || String(err)),
         );
       }
     }
@@ -755,7 +764,7 @@ async function startRecording() {
   startRecordLoop();
 
   const btn = document.getElementById("recordBtn");
-  btn.textContent = "⏹ Stop";
+  btn.textContent = t("recordStop");
   btn.classList.replace("btn-danger", "btn-warning");
 }
 
@@ -780,7 +789,7 @@ function cleanupRecording() {
   isRecording = false;
   recordedChunks = [];
   const btn = document.getElementById("recordBtn");
-  btn.textContent = "⏺ Start";
+  btn.textContent = t("recordStart");
   btn.classList.replace("btn-warning", "btn-danger");
 }
 
@@ -911,6 +920,7 @@ midy.addEventListener("tempoChanged", onTempoChanged);
 // ---- UI events -----------------------------------------------------------
 
 document.getElementById("toggleDarkMode").onclick = toggleDarkMode;
+document.getElementById("lang").onchange = changeLang;
 
 document.getElementById("selectFile").addEventListener(
   "click",

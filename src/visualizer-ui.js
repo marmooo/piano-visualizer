@@ -10,15 +10,21 @@
 //   const viz = mountVisualizer({
 //     container: document.getElementById("canvasContainer"), // position: relative
 //     settings: document.getElementById("visualizerSettings"), // sections go here
+//     // the settings markup: a <template> of the page (piano-visualizer's own pages
+//     // have it) or one fetched from the visualizer site in the page's language
+//     template: document.getElementById("visualizerSettingsTemplate"),
+//     // template: await loadSettingsTemplate(document.documentElement.lang),
 //     isRunning: () => rafId !== null,       // frames are being ticked
 //     getCurrentTime: () => midy.resumeTime, // position to redraw at when idle
 //     onEnded: () => stopRaf(),              // the worker has drawn all notes
 //   });
 //   viz.worker.postMessage({ type: "tick", currentTime });
 //
-// The page needs Bootstrap's CSS. The element ids used by the settings
-// (speedFactor, startDelay, noteDirection, ...) are created here; startDelay is
-// not handled here (it belongs to the playback of the app).
+// The page needs Bootstrap's CSS. The settings markup and all its texts live in
+// the HTML pages of piano-visualizer (en/, ja/, ...), not in this module: that is
+// where translations are kept. The element ids used by the settings
+// (speedFactor, startDelay, noteDirection, ...) come from that markup; startDelay
+// is not handled here (it belongs to the playback of the app).
 
 import {
   calcKeyLayout,
@@ -32,33 +38,17 @@ export { calcKeyLayout, extractNotesFromMidy, hitTestKey };
 
 const MODULE_URL = import.meta.url;
 
-// bootstrap classes used by the settings markup and created by this code. An
-// app that prunes unused CSS (drop-inline-css) must keep them: put them on a
-// hidden element, see README.
+// Bootstrap classes that this code creates from JS (the settings markup comes
+// with the page, where drop-inline-css sees its classes). An app that prunes
+// unused CSS must keep these: put them on a hidden element, see README.
 export const BOOTSTRAP_CLASSES = [
   "align-items-center",
-  "d-block",
   "d-flex",
-  "d-inline-block",
   "flex-column",
-  "flex-wrap",
-  "form-check",
-  "form-check-inline",
-  "form-check-input",
   "form-control",
   "form-control-color",
-  "form-control-sm",
-  "form-range",
-  "form-select",
-  "form-select-sm",
-  "gap-1",
-  "gap-2",
   "p-0",
-  "pb-1",
-  "pb-3",
-  "pt-1",
   "small",
-  "w-auto",
 ];
 
 const STYLE = `
@@ -68,182 +58,29 @@ const STYLE = `
   object-fit:cover; object-position:center; pointer-events:none;
 }
 /* touch-action: a finger drag on the panel must not scroll / zoom the page */
-#controls { width:220px; touch-action:none; }
+#controls { width:230px; touch-action:none; }
 #controls > details > summary { cursor:grab; font-weight:600; user-select:none; -webkit-user-select:none; }
 /* closed: shrink to just the title */
 #controls:has(> details:not([open])) { width:auto; padding:.5rem .75rem !important; }
 `;
 
-const SETTINGS_HTML = `<details>
-  <summary>Global</summary>
-  <label class="d-block">Speed:
-    <input class="form-range" type="range" id="speedFactor" min="0.1" max="3" step="0.05" value="1">
-  </label>
-  <label class="d-block">Scroll Distance Factor:
-    <input class="form-range" type="range" id="scrollDistanceFactor" min="0.1" max="3" step="0.05" value="1">
-  </label>
-  <label class="d-block">Start Delay:
-    <input class="form-range" type="range" id="startDelay" min="0.1" max="3" step="0.1" value="2">
-  </label>
-
-  <div class="pb-3">
-    <select class="form-select form-select-sm d-inline-block" id="backgroundPreset">
-      <option value="">Background: None</option>
-      <option value="data/nasa-blue-marble.webp">Image 1: NASA Blue Marble</option>
-      <option value="data/nasa-galaxy.webp">Image 2: NASA Galaxy</option>
-      <option value="data/nasa-drift-ice.webp">Image 3: NASA Drift Ice</option>
-      <option value="data/japan-river.webp">Image 4: Japan River</option>
-      <option value="data/japan-lake.webp">Image 5: Japan Lake</option>
-      <option value="data/japan-sky.webp">Image 6: Japan Sky</option>
-      <option value="data/japan-mountain.webp">Image 7: Japan Mountain</option>
-      <option value="data/japan-pagoda.webp">Image 8: Japan Pagoda</option>
-      <option value="data/japan-cave.webp">Image 9: Japan Cave</option>
-      <option value="data/japan-shrine.webp">Image 10: Japan Shrine</option>
-      <option value="data/fantasy-forest.webp">Image 11: Fantasy Forest</option>
-      <option value="data/fantasy-lake.webp">Image 12: Fantasy Lake</option>
-      <option value="data/fantasy-sea.webp">Image 13: Fantasy Sea</option>
-      <option value="data/fantasy-flare.webp">Image 14: Fantasy Flare</option>
-      <option value="data/cyber-space.webp">Image 15: Cyber Space</option>
-      <option value="data/cyber-network.webp">Image 16: Cyber Network</option>
-      <option value="data/cyber-magic.webp">Image 17: Cyber Magic</option>
-      <option value="data/movie-earth.webm">Move 1: Earth</option>
-      <option value="data/movie-matrix-code.webm">Movie 2: Matrix Code</option>
-      <option value="data/movie-number-stream.webm">Movie 3: Number Stream</option>
-      <option value="data/movie-water.webm">Movie 4: Water</option>
-      <option value="custom">Custom file...</option>
-    </select>
-    <input class="form-control form-control-sm d-inline-block" type="file" id="backgroundFile" accept="image/*,video/*">
-  </div>
-</details>
-<details>
-  <summary>Layout</summary>
-  <label class="d-block">
-    <select class="form-select form-select-sm d-inline-block w-auto" id="noteDirection">
-      <option value="down">⬇</option>
-      <option value="up">⬆</option>
-      <option value="left">⬅</option>
-      <option value="right">➡</option>
-    </select>
-    Note Direction
-  </label>
-  <label class="d-block">
-    <select class="form-select form-select-sm d-inline-block w-auto" id="showPiano">
-      <option value="piano">Piano</option>
-      <option value="line">Line</option>
-      <option value="none">None</option>
-    </select>
-    Piano / Line
-  </label>
-  <label class="d-block">Piano / Line Position:
-    <input class="form-range" type="range" id="effects.pianoPosition" min="0" max="1" step="0.05" value="0">
-  </label>
-</details>
-<details>
-  <summary>Colors</summary>
-  <div id="channelColorPickers" class="d-flex flex-wrap gap-2 pt-1 pb-3"></div>
-</details>
-<details>
-  <summary>Piano</summary>
-  <label class="d-block">Opacity:
-    <input class="form-range" type="range" id="keyboardOptions.opacity" min="0" max="1" step="0.05" value="1">
-  </label>
-  <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="keyboardOptions.gradientEffect">Gradient</label>
-  <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="keyboardOptions.pressEffect" checked>Press</label>
-  <label class="d-block">Key Aspect Ratio (H / W):
-    <input class="form-range" type="range" id="keyboardOptions.keyAspectRatio" min="1" max="8" step="0.1" value="4">
-  </label>
-  <label class="d-block">
-    <select class="form-select form-select-sm d-inline-block w-auto" id="keyboardOptions.labels">
-      <option value="none">Off</option>
-      <option value="c" selected>C4, C5 …</option>
-      <option value="do">ド4, ド5 …</option>
-    </select>
-    Note names
-  </label>
-</details>
-<details>
-  <summary>Line</summary>
-  <label class="d-block">Opacity:
-    <input class="form-range" type="range" id="lineOptions.opacity" min="0" max="1" step="0.05" value="1">
-  </label>
-  <label class="d-block">Color:
-    <input type="color" id="lineOptions.color" value="#888888" class="form-control form-control-color d-inline-block">
-  </label>
-</details>
-<details>
-  <summary>Note</summary>
-  <label class="d-block">Thickness:
-    <input class="form-range" type="range" id="noteOptions.thickness" min="0.1" max="2" step="0.05" value="0.7">
-  </label>
-  <label class="d-block">Opacity:
-    <input class="form-range" type="range" id="noteOpacity" min="0" max="1" step="0.05" value="1">
-  </label>
-  <label class="d-block">
-    <select class="form-select form-select-sm d-inline-block w-auto" id="noteOptions.drawMethod">
-      <option value="roundRect">Round</option>
-      <option value="fillRect">Square</option>
-    </select>
-    Corner
-  </label>
-  <label class="form-check d-block">
-    <input class="form-check-input" type="checkbox" id="noteOptions.strokeOnly">
-    Stroke Only
-  </label>
-  <label class="d-block">
-    <select class="form-select form-select-sm d-inline-block w-auto" id="noteOptions.strokeDash">
-      <option value="none">None</option>
-      <option value="dotted">Dotted</option>
-      <option value="dashed">Dashed</option>
-    </select>
-    Stroke Dash
-  </label>
-  <label class="d-block">Stroke Width:
-    <input class="form-range" type="range" id="noteOptions.strokeWidth" min="1" max="10" step="0.5" value="2">
-  </label>
-</details>
-<details>
-  <summary>Fog</summary>
-  <div class="d-flex flex-wrap gap-1 pb-1">
-    <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.top">Top</label>
-    <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.bottom">Bottom</label>
-    <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.left">Left</label>
-    <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.right">Right</label>
-    <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.pianoNear">Piano Near</label>
-    <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.pianoFar">Piano Far</label>
-  </div>
-  <label class="d-block">Color:
-    <input type="color" id="fogOptions.color" value="#000000" class="form-control form-control-color d-inline-block">
-  </label>
-  <label class="d-block">Opacity:
-    <input class="form-range" type="range" id="fogOptions.opacity" min="0" max="1" step="0.05" value="0.85">
-  </label>
-  <label class="d-block">Size:
-    <input class="form-range" type="range" id="fogOptions.size" min="0.05" max="0.6" step="0.01" value="0.25">
-  </label>
-</details>
-<details>
-  <summary>Effects</summary>
-  <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="effects.glow">Glow (cost++)</label>
-  <label class="d-block">
-    <select class="form-select form-select-sm d-inline-block w-auto" id="particleOptions.type">
-      <option value="none">None</option>
-      <option value="burst" selected>Burst</option>
-      <option value="spark">Spark</option>
-      <option value="steam">Steam</option>
-      <option value="electric">Electric</option>
-      <option value="fire">Fire</option>
-      <option value="star">Star</option>
-      <option value="bubble">Bubble</option>
-      <option value="confetti">Confetti</option>
-    </select>
-    Particle
-  </label>
-  <hr>
-  <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="noteOptions.fadeEffect">Fade</label>
-  <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="effects.bounce">Bounce</label>
-  <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="effects.ignite">Ignite</label>
-</details>
-`;
+// Fetch the settings markup from the visualizer site, in a language (the
+// language page of piano-visualizer, falling back to the default page). For
+// apps that embed the visualizer: their own pages carry no copy of it.
+export async function loadSettingsTemplate(lang) {
+  const base = new URL("./", MODULE_URL);
+  for (const path of [`${lang}/`, ""]) {
+    const response = await fetch(new URL(path, base));
+    if (!response.ok) continue;
+    const doc = new DOMParser().parseFromString(
+      await response.text(),
+      "text/html",
+    );
+    const template = doc.getElementById("visualizerSettingsTemplate");
+    if (template) return document.importNode(template, true);
+  }
+  throw new Error("visualizerSettingsTemplate not found");
+}
 
 export class Draggable {
   static defaultOptions = {
@@ -412,7 +249,7 @@ function createElement(tag, attributes) {
 }
 
 export function mountVisualizer(
-  { container, settings, isRunning, getCurrentTime, onEnded },
+  { container, settings, template, isRunning, getCurrentTime, onEnded },
 ) {
   if (!document.getElementById("visualizerUiStyle")) {
     const style = document.createElement("style");
@@ -461,7 +298,7 @@ export function mountVisualizer(
     keyboardCanvas,
     lineCanvas,
   );
-  settings.innerHTML = SETTINGS_HTML;
+  settings.append(template.content.cloneNode(true));
 
   const dpr = globalThis.devicePixelRatio || 1;
   const offMain = mainCanvas.transferControlToOffscreen();
@@ -630,7 +467,6 @@ export function mountVisualizer(
       "scrollDistanceFactor",
       "noteOptions.thickness",
       "keyboardOptions.keyAspectRatio",
-      "keyboardOptions.labels",
       "effects.pianoPosition",
     ]
   ) {
@@ -675,15 +511,25 @@ export function mountVisualizer(
     });
   }
 
-  // the note names are on from the start (the library default is off)
-  worker.postMessage({
-    type: "call",
-    method: "updateOption",
-    args: [
-      "keyboardOptions.labels",
-      document.getElementById("keyboardOptions.labels").value,
-    ],
+  // Note names are a switch. Which names it shows (C4 or ド4) is up to the
+  // language of the page: its markup says so in data-label ("c" or "do"), so
+  // the texts stay in the HTML.
+  const labelsEl = document.getElementById("keyboardOptions.labels");
+  function postLabels() {
+    worker.postMessage({
+      type: "call",
+      method: "updateOption",
+      args: [
+        "keyboardOptions.labels",
+        labelsEl.checked ? labelsEl.dataset.label : "none",
+      ],
+    });
+  }
+  labelsEl.addEventListener("change", () => {
+    postLabels();
+    nudge();
   });
+  postLabels(); // on from the start (the library default is off)
   // ---- Fog controls --------------------------------------------------------
 
   function updateFogTargets() {

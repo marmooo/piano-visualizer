@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head prefix="og: http://ogp.me/ns#">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Midy で動くピアノ MIDI ビジュアライザー。">
+    <title>@marmooo/piano-visualizer</title>
+    <meta property="og:title" content="@marmooo/piano-visualizer">
+    <meta property="og:site_name" content="@marmooo/piano-visualizer">
+    <meta property="og:description" content="Midy で動くピアノ MIDI ビジュアライザー。">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://marmooo.github.io/piano-visualizer/ja/">
+    <meta property="og:image" content="https://marmooo.github.io/piano-visualizer/favicon/apple-touch-icon.png">
+    <meta name="twitter:card" content="summary">
+    <link rel="alternate" hreflang="x-default" href="https://marmooo.github.io/piano-visualizer/">
+    <link rel="alternate" hreflang="ja" href="https://marmooo.github.io/piano-visualizer/ja/">
+    <link rel="alternate" hreflang="en" href="https://marmooo.github.io/piano-visualizer/en/">
+    <script>
+      (function() {
+        const saved = localStorage.getItem("darkMode");
+        const prefersDark = globalThis.matchMedia("(prefers-color-scheme: dark)").matches;
+        const theme = saved || (prefersDark ? "dark" : "light");
+        document.documentElement.setAttribute("data-bs-theme", theme);
+      })();
+    </script>
+    <!-- Global site tag (gtag.js) - Google Analytics -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-F2179JXDYY"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag('js', new Date());
+      gtag('config', 'G-F2179JXDYY');
+    </script>
+    <link class="drop-inline-css" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" crossorigin="anonymous">
+    <style>
+      #canvasContainer { width:100%; height:calc(100vh - 210px); position:relative; }
+      /* the canvases, background layers and the settings panel are styled by visualizer-ui.js */
+      #midi-player { height:34px; }
+      #selectPanel.drag-active {
+        border-color: var(--bs-warning) !important;
+        background: color-mix(in srgb, var(--bs-warning) 8%, var(--bs-body-bg));
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--bs-warning) 18%, transparent);
+      }
+      #selectPanel.drag-active::after {
+        content: "ここにファイルをドロップ。";
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: inherit;
+        background: color-mix(in srgb, var(--bs-body-bg) 75%, transparent);
+        color: var(--bs-warning-text-emphasis);
+        font-weight: 600;
+        pointer-events: none;
+      }
+
+      .table-columns {
+        position: relative;
+      }
+      .table-columns summary {
+        cursor: pointer;
+        user-select: none;
+        list-style: none;
+        padding: 0.375rem 0.75rem;
+        border: 1px solid var(--bs-border-color);
+        border-radius: var(--bs-border-radius);
+        background: var(--bs-body-bg);
+      }
+      .table-columns summary::-webkit-details-marker {
+        display: none;
+      }
+      .table-columns summary::after {
+        content: " ▼";
+        font-size: 0.75em;
+      }
+      .table-columns[open]
+        summary::after {
+        content: " ▲";
+      }
+      .table-columns ul {
+        position: absolute;
+        top: calc(100% + 4px);
+        right: 0;
+        min-width: 180px;
+        margin: 0;
+        padding: 8px;
+        list-style: none;
+        border: 1px solid var(--bs-border-color);
+        border-radius: var(--bs-border-radius);
+        background: var(--bs-body-bg);
+        box-shadow: 0 4px 12px rgb(0 0 0 / 0.1);
+        z-index: 1000;
+      }
+      .table-columns li + li {
+        margin-top: 6px;
+      }
+      .table-columns-label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+      }
+
+      html[data-bs-theme="dark"] .favicon { filter: invert(1) hue-rotate(180deg); }
+    </style>
+    <script data-ad-client="ca-pub-6459713332128733" async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav class="navbar navbar-expand">
+        <div class="container flex-wrap">
+          <a class="navbar-brand" href="/piano-visualizer/ja/">
+            <img class="favicon" alt="" src="/piano-visualizer/favicon/favicon.svg" width="32" height="32">
+            @marmooo/piano-visualizer
+          </a>
+          <div class="navbar-nav">
+            <select title="language" id="lang" class="form-select form-select-sm">
+              <option value="ja" selected>日本語</option>
+              <option value="en">English</option>
+            </select>
+            <button title="ダークモード切替" id="toggleDarkMode" class="fs-4 btn p-0 ms-1" type="button">🌓</button>
+          </div>
+        </div>
+      </nav>
+    </header>
+    <main class="container">
+      <noscript>
+        <div class="alert alert-warning">JavaScript を有効にしてください。</div>
+      </noscript>
+      <p><a href="https://github.com/marmooo/midy">Midy</a> で動く、美しいピアノビジュアライザーです。</p>
+      <div id="selectPanel" class="card border-secondary-subtle mt-3 mx-auto">
+        <div class="card-body py-3 px-3 d-flex flex-wrap gap-2 align-items-center justify-content-center">
+          <button id="selectFile" class="btn btn-primary rounded-pill">ファイルを選択</button>
+          <input id="inputFile" type="file" accept=".mid,.midi,.sf2,.sf3,audio/*" hidden="">
+          <button id="openLibrary" class="btn btn-outline-info rounded-pill" data-bs-toggle="modal" data-bs-target="#screenLibrary">🎼 MIDI ライブラリ</button>
+          <button id="openSoundFontLibrary" class="btn btn-outline-success rounded-pill" data-bs-toggle="modal" data-bs-target="#soundFontLibraryModal">🎺 サウンドフォント</button>
+          <div id="midiInfo" class="text-center small" hidden>
+            <div id="title" class="fw-semibold text-break"></div>
+            <div id="meta" class="text-body-secondary"></div>
+          </div>
+        </div>
+      </div>
+      <div id="midi-player"></div>
+      <!-- bootstrap classes that visualizer-ui.js creates from JS; keeps them in the pruned CSS (drop-inline-css) -->
+      <div style="display:none !important" class="align-items-center d-flex flex-column form-control form-control-color p-0 small"></div>
+      <div id="canvasContainer">
+        <nav id="controls" class="position-absolute p-3 rounded-3 shadow bg-body-tertiary">
+          <details>
+            <summary>設定</summary>
+            <div id="visualizerSettings"></div>
+            <details>
+              <summary>録画</summary>
+              <button id="recordBtn" type="button" class="btn btn-sm btn-danger mb-2 w-100">
+                ⏺ 開始
+              </button>
+              <label class="d-block">形式:
+                <select class="form-select form-select-sm" id="recordFormat">
+                  <option value="webm">WebM</option>
+                  <option value="mp4" hidden disabled>MP4</option>
+                </select>
+              </label>
+              <label class="form-check d-none" id="recordAacForXLabel">
+                <input class="form-check-input" type="checkbox" id="recordAacForX">
+                AAC 音声 (X 向け)
+              </label>
+              <label class="d-block">FPS:
+                <select class="form-select form-select-sm" id="recordFps">
+                  <option value="15">15</option>
+                  <option value="24">24</option>
+                  <option value="30" selected>30</option>
+                  <option value="60">60</option>
+                </select>
+              </label>
+              <label class="d-block">画質:
+                <select class="form-select form-select-sm" id="recordQuality">
+                  <option value="2000000">低 (2 Mbps)</option>
+                  <option value="5000000">中 (5 Mbps)</option>
+                  <option value="8000000" selected>高 (8 Mbps)</option>
+                  <option value="15000000">最高 (15 Mbps)</option>
+                </select>
+              </label>
+              <label class="d-block">解像度:
+                <select class="form-select form-select-sm" id="recordResolution">
+                  <option value="1" selected>画面と同じ (1×)</option>
+                  <option value="1.5">1.5×</option>
+                  <option value="2">2× (Retina)</option>
+                  <option value="720">高さ 720p</option>
+                  <option value="1080">高さ 1080p</option>
+                </select>
+              </label>
+            </details>
+          </details>
+        </nav>
+      </div>
+    </main>
+    <footer class="pt-5 alert text-center">
+      <div class="d-flex justify-content-center text-start flex-wrap">
+        <div class="table-responsive text-nowrap">
+          <h6>MIDI アプリ</h6>
+          <table class="table table-sm table-striped w-auto">
+            <tbody>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/free-midi/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/free-midi/ja/">Free MIDI</a>
+                </td>
+                <td>古典音楽を聴き放題。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/midi2audio/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/midi2audio/">midi2audio</a>
+                </td>
+                <td>MIDI を音声に変換。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/humidy/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/humidy/">Humidy</a>
+                </td>
+                <td>GM2 対応の MIDI ミキサー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/timidy/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/timidy/">Timidy</a>
+                </td>
+                <td>Timidity++ 風の MIDI プレイヤー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/piano-visualizer/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/piano-visualizer/">Piano Visualizer</a>
+                </td>
+                <td>美しいピアノビジュアライザー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/midi2abc/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/midi2abc/">midi2abc</a>
+                </td>
+                <td>MIDI を ABC 楽譜に変換。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-responsive text-nowrap">
+          <h6>MPE MIDI コントローラー / 楽器アプリ</h6>
+          <table class="table table-sm table-striped w-auto">
+            <tbody>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/doremi-piano/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/doremi-piano/">Doremi Piano</a>
+                </td>
+                <td>ピアノ型コントローラー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/4x4pad/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/4x4pad/ja/">4x4pad</a>
+                </td>
+                <td>4×4 グリッドコントローラー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/celltone/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/celltone/ja/">Celltone</a>
+                </td>
+                <td>Janko 配列のグリッドコントローラー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/isotone/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/isotone/ja/">Isotone</a>
+                </td>
+                <td>和音に適したグリッドコントローラー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/hexatone/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/hexatone/ja/">Hexatone</a>
+                </td>
+                <td>Wicki-Hayden 配列の六角形コントローラー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/glisstone/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/glisstone/ja/">Glisstone</a>
+                </td>
+                <td>グリッサンドに適した六角形コントローラー。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="pt-3">
+        <a class="px-1" href="/">Home</a>
+        <a class="px-1" href="/terms/">Terms</a>
+        <a class="px-1" href="https://github.com/marmooo/piano-visualizer">Contact</a>
+      </div>
+      <div class="text-muted">&copy; <a href="https://github.com/marmooo">marmooo</a></div>
+    </footer>
+    <!-- MIDI library (Bootstrap modal) -->
+    <div class="modal" id="screenLibrary" tabindex="-1" aria-labelledby="screenLibraryLabel" aria-hidden="true">
+      <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold text-warning-emphasis" id="screenLibraryLabel">🎼 MIDIライブラリ</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+          </div>
+          <div class="modal-body">
+            <div id="libraryCollections" class="d-flex flex-wrap gap-1 mb-2 d-none"></div>
+            <div id="libraryInstruments" class="d-flex flex-wrap gap-1 mb-2 d-none"></div>
+            <div class="d-flex justify-content-between">
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-2" id="libraryCategoryToggle">
+                <div class="btn-group" role="group" aria-label="MIDIのカテゴリ">
+                  <input type="radio" class="btn-check" name="midiLibraryCategory" id="midiCategoryModern" value="modern" autocomplete="off" checked>
+                  <label class="btn btn-outline-primary btn-sm" for="midiCategoryModern">現代曲</label>
+                  <input type="radio" class="btn-check" name="midiLibraryCategory" id="midiCategoryClassical" value="classical" autocomplete="off">
+                  <label class="btn btn-outline-primary btn-sm" for="midiCategoryClassical">クラシック</label>
+                </div>
+              </div>
+              <div class="toolbar d-flex align-items-center gap-2 ms-auto">
+                <div class="small d-none d-md-block">Powered by: <a href="https://marmooo.github.io/free-midi/">Free MIDI</a></div>
+                <div id="libraryColumns" class="small"></div>
+              </div>
+            </div>
+            <div class="table-responsive text-nowrap">
+              <table id="libraryTable" class="table table-striped table-hover table-bordered table-sm align-middle w-100">
+                <thead><!-- drop-inline-css !-->
+                  <tr><th></th></tr>
+                  <tr><td></td></tr>
+                </thead>
+                <tbody>
+                  <tr><th></th></tr>
+                  <tr><td></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="libraryPagination" class="d-flex justify-content-center"></div>
+          </div>
+        </div>
+      </div>
+    </div><!-- /screenLibrary -->
+    <!-- SoundFont library (Bootstrap modal) -->
+    <div class="modal" id="soundFontLibraryModal" tabindex="-1" aria-labelledby="soundFontLibraryModalLabel" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold text-warning-emphasis" id="soundFontLibraryModalLabel">🎺 SoundFont ライブラリ</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+          </div>
+          <div class="modal-body">
+            <form id="soundFontLibraryList" class="d-flex flex-column gap-1">読み込み中…</form>
+          </div>
+        </div>
+      </div>
+    </div><!-- /soundFontLibraryModal -->
+    <div class="drop-inline-css
+      btn-warning
+      btn bg-light-subtle p-1 form-range
+      form-check form-check-label
+      d-flex flex-column align-items-center small
+      modal-backdrop show gap-1
+      form-control form-control-sm is-invalid
+      pagination page-item page-link active
+      form-check form-check-label
+      form-select form-select-sm p-1 border border-secondary
+      list-group shadow-sm list-group-item py-1 px-2
+      badge bg-body-secondary text-body border fw-normal ms-2 text-decoration-none
+      d-none">
+      <input class="form-check-input" type="radio">
+    </div>
+    <script type="importmap">
+    {
+      "imports": {
+        "mediabunny": "https://cdn.jsdelivr.net/npm/mediabunny@1.56.0/+esm"
+      }
+    }
+    </script>
+    <template id="visualizerSettingsTemplate">
+      <details>
+        <summary>全般</summary>
+        <label class="d-block">スピード:
+          <input class="form-range" type="range" id="speedFactor" min="0.1" max="3" step="0.05" value="1">
+        </label>
+        <label class="d-block">スクロール距離の倍率:
+          <input class="form-range" type="range" id="scrollDistanceFactor" min="0.1" max="3" step="0.05" value="1">
+        </label>
+        <label class="d-block">開始までの待ち時間:
+          <input class="form-range" type="range" id="startDelay" min="0.1" max="3" step="0.1" value="2">
+        </label>
+
+        <div class="pb-3">
+          <select class="form-select form-select-sm d-inline-block" id="backgroundPreset">
+            <option value="">背景: なし</option>
+            <option value="data/nasa-blue-marble.webp">画像 1: NASA ブルーマーブル</option>
+            <option value="data/nasa-galaxy.webp">画像 2: NASA 銀河</option>
+            <option value="data/nasa-drift-ice.webp">画像 3: NASA 流氷</option>
+            <option value="data/japan-river.webp">画像 4: 日本 川</option>
+            <option value="data/japan-lake.webp">画像 5: 日本 湖</option>
+            <option value="data/japan-sky.webp">画像 6: 日本 空</option>
+            <option value="data/japan-mountain.webp">画像 7: 日本 山</option>
+            <option value="data/japan-pagoda.webp">画像 8: 日本 五重塔</option>
+            <option value="data/japan-cave.webp">画像 9: 日本 洞窟</option>
+            <option value="data/japan-shrine.webp">画像 10: 日本 神社</option>
+            <option value="data/fantasy-forest.webp">画像 11: ファンタジー 森</option>
+            <option value="data/fantasy-lake.webp">画像 12: ファンタジー 湖</option>
+            <option value="data/fantasy-sea.webp">画像 13: ファンタジー 海</option>
+            <option value="data/fantasy-flare.webp">画像 14: ファンタジー 光</option>
+            <option value="data/cyber-space.webp">画像 15: サイバー 空間</option>
+            <option value="data/cyber-network.webp">画像 16: サイバー ネットワーク</option>
+            <option value="data/cyber-magic.webp">画像 17: サイバー 魔法</option>
+            <option value="data/movie-earth.webm">動画 1: 地球</option>
+            <option value="data/movie-matrix-code.webm">動画 2: マトリックス風コード</option>
+            <option value="data/movie-number-stream.webm">動画 3: 数字の流れ</option>
+            <option value="data/movie-water.webm">動画 4: 水</option>
+            <option value="custom">ファイルを選ぶ…</option>
+          </select>
+          <input class="form-control form-control-sm d-inline-block" type="file" id="backgroundFile" accept="image/*,video/*">
+        </div>
+      </details>
+      <details>
+        <summary>レイアウト</summary>
+        <label class="d-block">
+          <select class="form-select form-select-sm d-inline-block w-auto" id="noteDirection">
+            <option value="down">⬇</option>
+            <option value="up">⬆</option>
+            <option value="left">⬅</option>
+            <option value="right">➡</option>
+          </select>
+          ノーツの向き
+        </label>
+        <label class="d-block">
+          <select class="form-select form-select-sm d-inline-block w-auto" id="showPiano">
+            <option value="piano">ピアノ</option>
+            <option value="line">ライン</option>
+            <option value="none">なし</option>
+          </select>
+          ピアノ/ライン
+        </label>
+        <label class="d-block">ピアノ/ラインの位置:
+          <input class="form-range" type="range" id="effects.pianoPosition" min="0" max="1" step="0.05" value="0">
+        </label>
+      </details>
+      <details>
+        <summary>色</summary>
+        <div id="channelColorPickers" class="d-flex flex-wrap gap-2 pt-1 pb-3"></div>
+      </details>
+      <details>
+        <summary>ピアノ</summary>
+        <label class="d-block">不透明度:
+          <input class="form-range" type="range" id="keyboardOptions.opacity" min="0" max="1" step="0.05" value="1">
+        </label>
+        <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="keyboardOptions.gradientEffect">グラデーション</label>
+        <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="keyboardOptions.pressEffect" checked>押下</label>
+        <label class="d-block">鍵盤の縦横比 (縦 / 横):
+          <input class="form-range" type="range" id="keyboardOptions.keyAspectRatio" min="1" max="8" step="0.1" value="4">
+        </label>
+        <label class="form-check form-switch d-block"><input class="form-check-input" type="checkbox" role="switch" id="keyboardOptions.labels" data-label="do" checked>音名</label>
+      </details>
+      <details>
+        <summary>ライン</summary>
+        <label class="d-block">不透明度:
+          <input class="form-range" type="range" id="lineOptions.opacity" min="0" max="1" step="0.05" value="1">
+        </label>
+        <label class="d-block">色:
+          <input type="color" id="lineOptions.color" value="#888888" class="form-control form-control-color d-inline-block">
+        </label>
+      </details>
+      <details>
+        <summary>ノーツ</summary>
+        <label class="d-block">太さ:
+          <input class="form-range" type="range" id="noteOptions.thickness" min="0.1" max="2" step="0.05" value="0.7">
+        </label>
+        <label class="d-block">不透明度:
+          <input class="form-range" type="range" id="noteOpacity" min="0" max="1" step="0.05" value="1">
+        </label>
+        <label class="d-block">
+          <select class="form-select form-select-sm d-inline-block w-auto" id="noteOptions.drawMethod">
+            <option value="roundRect">丸</option>
+            <option value="fillRect">四角</option>
+          </select>
+          角
+        </label>
+        <label class="form-check d-block">
+          <input class="form-check-input" type="checkbox" id="noteOptions.strokeOnly">
+          枠線のみ
+        </label>
+        <label class="d-block">
+          <select class="form-select form-select-sm d-inline-block w-auto" id="noteOptions.strokeDash">
+            <option value="none">なし</option>
+            <option value="dotted">点線</option>
+            <option value="dashed">破線</option>
+          </select>
+          枠線の破線
+        </label>
+        <label class="d-block">枠線の太さ:
+          <input class="form-range" type="range" id="noteOptions.strokeWidth" min="1" max="10" step="0.5" value="2">
+        </label>
+      </details>
+      <details>
+        <summary>フォグ</summary>
+        <div class="d-flex flex-wrap gap-1 pb-1">
+          <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.top">上</label>
+          <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.bottom">下</label>
+          <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.left">左</label>
+          <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.right">右</label>
+          <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.pianoNear">ピアノ側</label>
+          <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="fog.pianoFar">ピアノの反対側</label>
+        </div>
+        <label class="d-block">色:
+          <input type="color" id="fogOptions.color" value="#000000" class="form-control form-control-color d-inline-block">
+        </label>
+        <label class="d-block">不透明度:
+          <input class="form-range" type="range" id="fogOptions.opacity" min="0" max="1" step="0.05" value="0.85">
+        </label>
+        <label class="d-block">大きさ:
+          <input class="form-range" type="range" id="fogOptions.size" min="0.05" max="0.6" step="0.01" value="0.25">
+        </label>
+      </details>
+      <details>
+        <summary>エフェクト</summary>
+        <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="effects.glow">グロー (重い)</label>
+        <label class="d-block">
+          <select class="form-select form-select-sm d-inline-block w-auto" id="particleOptions.type">
+            <option value="none">なし</option>
+            <option value="burst" selected>バースト</option>
+            <option value="spark">スパーク</option>
+            <option value="steam">蒸気</option>
+            <option value="electric">電気</option>
+            <option value="fire">炎</option>
+            <option value="star">星</option>
+            <option value="bubble">泡</option>
+            <option value="confetti">紙吹雪</option>
+          </select>
+          粒子
+        </label>
+        <hr>
+        <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="noteOptions.fadeEffect">フェード</label>
+        <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="effects.bounce">バウンス</label>
+        <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="effects.ignite">点火</label>
+      </details>
+    </template>
+    <div id="i18n" hidden
+      data-sound-font-load-failed="サウンドフォントの一覧を読み込めませんでした。"
+      data-record-start="⏺ 開始"
+      data-record-stop="⏹ 停止"
+      data-record-converting="⏳ 変換中…"
+      data-alert-no-media-recorder="このブラウザは MediaRecorder に対応していません。"
+      data-alert-aac-needs-mp4="AAC (X 向け) には MediaRecorder の MP4 が必要ですが、このブラウザが対応しているのは {type} だけです。&#10;&#10;Chrome か Edge で試してください。"
+      data-alert-aac-failed="AAC への変換に失敗しました。代わりに元の録画をダウンロードします。&#10;{error}"></div>
+    <script type="module" src="/piano-visualizer/index.js"></script>
+  </body>
+</html>
