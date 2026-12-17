@@ -1,4 +1,4 @@
-import{calcKeyLayout,extractNotesFromMidy,hitTestKey,}from"./piano-visualizer.js";export{calcKeyLayout,extractNotesFromMidy,hitTestKey};const MODULE_URL=import.meta.url;export const BOOTSTRAP_CLASSES=["align-items-center","d-flex","flex-column","form-control","form-control-color","p-0","small"];const STYLE=`
+import{calcKeyLayout,extractNotesFromMidy,hitTestKey,songTimeFromInternalTime,visualSongTime,}from"./piano-visualizer.js";export{calcKeyLayout,extractNotesFromMidy,hitTestKey,songTimeFromInternalTime,visualSongTime,};const MODULE_URL=import.meta.url;export const BOOTSTRAP_CLASSES=["align-items-center","d-flex","flex-column","form-control","form-control-color","p-0","small"];const STYLE=`
 .visualizerCanvas { position:absolute; width:100%; height:100%; pointer-events:none; }
 .backgroundLayer {
   position:absolute; top:0; left:0; width:100%; height:100%;

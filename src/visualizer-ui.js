@@ -5,7 +5,11 @@
 // change here (a new option, a new section) shows up in all of them.
 //
 // Usage:
-//   import { mountVisualizer, Draggable } from "/piano-visualizer/visualizer-ui.js";
+//   import {
+//     Draggable,
+//     mountVisualizer,
+//     visualSongTime,
+//   } from "/piano-visualizer/visualizer-ui.js";
 //
 //   const viz = mountVisualizer({
 //     container: document.getElementById("canvasContainer"), // position: relative
@@ -15,7 +19,7 @@
 //     template: document.getElementById("visualizerSettingsTemplate"),
 //     // template: await loadSettingsTemplate(document.documentElement.lang),
 //     isRunning: () => rafId !== null,       // frames are being ticked
-//     getCurrentTime: () => midy.resumeTime, // position to redraw at when idle
+//     getCurrentTime: () => visualSongTime(midy), // song position when idle
 //     onEnded: () => stopRaf(),              // the worker has drawn all notes
 //   });
 //   viz.worker.postMessage({ type: "tick", currentTime });
@@ -30,11 +34,19 @@ import {
   calcKeyLayout,
   extractNotesFromMidy,
   hitTestKey,
+  songTimeFromInternalTime,
+  visualSongTime,
 } from "./piano-visualizer.js";
 
 // Helpers that apps need on the main thread, re-exported so that an app only
 // has to import this module.
-export { calcKeyLayout, extractNotesFromMidy, hitTestKey };
+export {
+  calcKeyLayout,
+  extractNotesFromMidy,
+  hitTestKey,
+  songTimeFromInternalTime,
+  visualSongTime,
+};
 
 const MODULE_URL = import.meta.url;
 

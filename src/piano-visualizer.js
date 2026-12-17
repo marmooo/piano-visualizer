@@ -53,10 +53,13 @@ const whiteKeyIndexTable = (() => {
 // ---- MIDI parsing (pure, no side effects) --------------------------------
 
 // Extract NoteData[] from midy's already-parsed timeline.
-// midy.timeline[i].startTime is in ticks; multiply by 1/midy.tempo to get seconds.
-// This avoids re-parsing MIDI and guarantees exact time alignment with audio playback.
+// midy.timeline[i].startTime is in song-position seconds (seconds at the
+// file's original tempo), the same basis as midy.currentTime() since
+// midy 0.7.6. Note times are kept in that basis at any playback tempo:
+// do not divide by midy.tempo, or notes drift against the audio whenever
+// tempo != 1. This avoids re-parsing MIDI and guarantees exact time
+// alignment with audio playback.
 export function extractNotesFromMidy(midy) {
-  const inverseTempo = 1 / midy.tempo;
   const timeline = midy.timeline;
   const notes = [];
   const programs = new Uint8Array(16);
@@ -64,7 +67,7 @@ export function extractNotesFromMidy(midy) {
   const active = new Map();
 
   for (const event of timeline) {
-    const sec = event.startTime * inverseTempo;
+    const sec = event.startTime;
     switch (event.type) {
       case "programChange":
         if (event.channel != null) {
@@ -109,6 +112,37 @@ export function extractNotesFromMidy(midy) {
   return notes;
 }
 
+// ---- Playback time basis -------------------------------------------------
+// All note times and tick times are song-position seconds (seconds at the
+// file's original tempo). midy >= 0.7.6 currentTime() returns that basis
+// but clamps it at 0 during the startDelay lead-in, and midy.resumeTime
+// is in internal timeline seconds (position / tempo, lead-in included
+// after pause, excluded after seek). The helpers below convert both to
+// the unclamped song position, which is what the drawing must follow:
+// a note at position P sounds exactly when the unclamped position is P.
+
+// Internal timeline seconds -> song-position seconds (unclamped).
+// internalTime = startDelay + position / tempo at the moment position
+// sounds, hence position = (internalTime - startDelay) * tempo.
+export function songTimeFromInternalTime(internalTime, startDelay, tempo) {
+  return (internalTime - startDelay) * tempo;
+}
+
+// Song position to draw, in every state (playing, lead-in, paused,
+// seeked, idle): the unclamped position from midy's internal clock.
+// internalTime() is public since midy 0.7.6 and returns resumeTime
+// while stopped, so this also covers the stopped paths. With an older
+// midy without internalTime(), fall back to the clamped currentTime()
+// (the lead-in then freezes at 0 instead of falling).
+export function visualSongTime(midy) {
+  if (typeof midy.internalTime !== "function") return midy.currentTime();
+  return songTimeFromInternalTime(
+    midy.internalTime(),
+    midy.startDelay,
+    midy.tempo || 1,
+  );
+}
+
 // ---- Default options -----------------------------------------------------
 
 const defaultOptions = {
@@ -144,7 +178,7 @@ const defaultOptions = {
   },
   noteDirection: "down",
   showPiano: "piano", // "piano" | "line" | "none"
-  timeOffset: 0, // seconds; positive = notes arrive earlier, negative = later
+  timeOffset: 0, // song-position seconds; positive = notes arrive earlier
   speedFactor: 1.0,
   scrollDistanceFactor: 1.0,
   channelColors: defaultChannelColors,
@@ -301,8 +335,8 @@ export function hitTestKey(layout, options, x, y) {
 //
 // Usage (main thread):
 //   const vis = new PianoVisualizer(canvas, options);
-//   vis.setNotes(parseMidiToNotes(uint8Array));
-//   vis.start(() => audioContext.currentTime);   // getTime returns seconds
+//   vis.setNotes(extractNotesFromMidy(midy));
+//   vis.start(() => visualSongTime(midy));   // getTime: song position
 //   vis.stop();
 //
 // Usage (OffscreenCanvas / Worker):
@@ -368,10 +402,14 @@ export class PianoVisualizer {
     }
   }
 
-  // Public: load notes parsed externally, or pass a Uint8Array and let us parse
+  // Public: load notes parsed externally (NoteData[] from
+  // extractNotesFromMidy). There is no built-in MIDI parser.
   setNotes(notesOrUint8Array) {
     if (notesOrUint8Array instanceof Uint8Array) {
-      this.#notes = parseMidiToNotes(notesOrUint8Array);
+      throw new TypeError(
+        "setNotes: Uint8Array is not supported; pass NoteData[] " +
+          "from extractNotesFromMidy(midy)",
+      );
     } else {
       // Assume NoteData[] already sorted by startTime
       this.#notes = notesOrUint8Array.slice().sort((a, b) =>
@@ -428,7 +466,8 @@ export class PianoVisualizer {
   }
 
   // Worker / external-clock mode: call this every frame with the current
-  // playback time in seconds (e.g. from audioContext.currentTime).
+  // playback position in song-position seconds (e.g. visualSongTime(midy);
+  // negative during the startDelay lead-in is fine).
   // The caller is responsible for the animation loop; no rAF is used internally.
   tick(currentTimeSec) {
     currentTimeSec += this.options.timeOffset;

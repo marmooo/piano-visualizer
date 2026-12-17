@@ -3,6 +3,8 @@ import {
   Draggable,
   extractNotesFromMidy,
   mountVisualizer,
+  songTimeFromInternalTime,
+  visualSongTime,
 } from "./visualizer-ui.js";
 import { Modal } from "https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/+esm";
 import { MidiLibrary } from "https://marmooo.github.io/free-midi/midi-library.js";
@@ -244,20 +246,22 @@ function getGlobalCSS() {
 }
 
 function reloadNotes() {
-  // Re-extract notes using the current midy.tempo.
-  // Must be called after loadMIDI and after every tempoChange, because
-  // extractNotesFromMidy converts ticks → seconds using midy.tempo at call time.
+  // Note times are song-position seconds and do not depend on tempo, so
+  // this is only needed after loadMIDI, not after tempoChange.
+  endedPosition = null;
   const notes = extractNotesFromMidy(midy);
   worker.postMessage({ type: "call", method: "setNotes", args: [notes] });
 }
 
 function onTempoChanged() {
-  reloadNotes();
+  endedPosition = null;
   // Reset #lastT so the next tick triggers #seekTo at the correct position.
   worker.postMessage({ type: "stop" });
-  // Use resumeTime (set synchronously by seekTo) rather than currentTime(),
-  // which may be stale until startTime is updated in the playNotes loop.
-  worker.postMessage({ type: "tick", currentTime: midy.resumeTime });
+  // Draw at the unclamped song position. resumeTime is already set
+  // synchronously by seekTo, while currentTime() may be stale until
+  // startTime is updated in the playNotes loop; convert resumeTime
+  // (internal timeline seconds) instead of sending it raw.
+  worker.postMessage({ type: "tick", currentTime: pausedVisualTime() });
 }
 
 function toHttpURL(text) {
@@ -434,7 +438,7 @@ const viz = mountVisualizer({
   settings: document.getElementById("visualizerSettings"),
   template: document.getElementById("visualizerSettingsTemplate"),
   isRunning: () => rafId !== null,
-  getCurrentTime: () => midy.resumeTime,
+  getCurrentTime: () => pausedVisualTime(),
   onEnded: () => stopRaf(),
 });
 const {
@@ -845,17 +849,37 @@ midy.addEventListener("ended", () => {
 
 // ---- Visualizer playback sync ------------------------------------------
 
-// Sync visualizer timeOffset with startDelay so notes appear on screen
-// before audio starts. timeOffset = -startDelay shifts the note display
-// backward in time by the same amount as the audio start delay.
+// All times sent to the worker are song-position seconds, the basis of
+// the note times and of midy.currentTime() since midy 0.7.6 (which
+// already excludes startDelay). Do not subtract startDelay again here:
+// that was the pre-0.7.6 wall-clock basis and lags the drawing by
+// exactly startDelay. The lead-in (notes falling before the first
+// sound) comes from visualSongTime(), which unclamps currentTime().
+let rafId = null;
+// midy does not advance resumeTime when playback ends, so the end
+// position is latched here; without it, a redraw after the end would
+// jump back to the lead-in position.
+let endedPosition = null;
+function pausedVisualTime() {
+  if (endedPosition !== null) return endedPosition;
+  // Unclamped song position while stopped/paused/seeked. resumeTime is
+  // internal timeline seconds; convert it, do not send it raw. (At the
+  // tempoChanged moment this is also the right value, while
+  // internalTime() still mixes the old clock origin with the new
+  // resumeTime until the seek handler re-arms it.)
+  return songTimeFromInternalTime(
+    midy.resumeTime,
+    midy.startDelay,
+    midy.tempo || 1,
+  );
+}
 function applyStartDelay(delay) {
   const d = midy.cacheMode === "audio" ? 0 : delay;
   midy.startDelay = d;
-  worker.postMessage({
-    type: "call",
-    method: "updateOption",
-    args: ["timeOffset", -d],
-  });
+  if (rafId === null) {
+    // Redraw at the new lead-in position while idle.
+    worker.postMessage({ type: "tick", currentTime: pausedVisualTime() });
+  }
 }
 applyStartDelay(2);
 
@@ -863,15 +887,14 @@ document.getElementById("startDelay").addEventListener("change", (event) => {
   applyStartDelay(parseFloat(event.currentTarget.value));
 });
 
-// Drive the visualizer with a rAF loop on the main thread.
-// midy.currentTime() returns the current MIDI playback position in seconds,
-// exactly matching the scheduled audio. Use it directly.
-let rafId = null;
+// Drive the visualizer with a rAF loop on the main thread, ticking the
+// unclamped song position so notes fall during the startDelay lead-in
+// and reach the keyboard exactly when they sound.
 
 function startRaf() {
   if (rafId !== null) return;
   function loop() {
-    worker.postMessage({ type: "tick", currentTime: midy.currentTime() });
+    worker.postMessage({ type: "tick", currentTime: visualSongTime(midy) });
     rafId = requestAnimationFrame(loop);
   }
   rafId = requestAnimationFrame(loop);
@@ -887,34 +910,51 @@ function stopRaf() {
 // started: new playback from the beginning — reset visualizer state then start rAF
 function startVisualizer() {
   stopRaf();
+  endedPosition = null;
   worker.postMessage({ type: "stop" });
   startRaf();
 }
 
-// paused / visibilitychange hidden: freeze the rAF loop at the exact pause position.
-// midy.currentTime() is reliable here because the "paused" event fires after
-// audioContext.suspend() completes. Send one final tick with resumeTime so the
+// paused / visibilitychange hidden: freeze the rAF loop at the exact pause
+// position. Send one final tick at the unclamped song position so the
 // canvas stops at the correct position, then kill the rAF loop.
 function pauseVisualizer() {
   stopRaf();
-  worker.postMessage({ type: "tick", currentTime: midy.resumeTime });
+  worker.postMessage({ type: "tick", currentTime: pausedVisualTime() });
 }
 
 // resumed / visibilitychange visible: restart rAF; next tick resumes from current t
 function resumeVisualizer() {
+  endedPosition = null;
   startRaf();
 }
 
 // stopped: reset visualizer state entirely
 function stopVisualizer() {
   stopRaf();
+  endedPosition = null;
   worker.postMessage({ type: "stop" });
+}
+
+function onSeeked() {
+  endedPosition = null;
+  if (rafId === null) {
+    worker.postMessage({ type: "tick", currentTime: pausedVisualTime() });
+  }
+}
+
+function onEnded() {
+  endedPosition = midy.totalTime;
+  stopRaf();
+  worker.postMessage({ type: "tick", currentTime: endedPosition });
 }
 
 midy.addEventListener("started", startVisualizer);
 midy.addEventListener("resumed", resumeVisualizer);
 midy.addEventListener("paused", pauseVisualizer);
 midy.addEventListener("stopped", stopVisualizer);
+midy.addEventListener("seeked", onSeeked);
+midy.addEventListener("ended", onEnded);
 midy.addEventListener("tempoChanged", onTempoChanged);
 
 // ---- UI events -----------------------------------------------------------
